@@ -4,6 +4,8 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+## 0.2.5 (2026-11-28)
+
 - A key clicked on the circle of fifths moves your progression there, each chord keeping its place in the key: Am7 in C becomes Em7 in G. While it plays, it finishes the progression first, with the circle marking where it's going, then moves; Undo takes it back.
 - Stopping no longer lets out a short, loud burst of the next chord.
 - The metronome starts with a Ride in swing, at 40%, and no count-in. Your own choices stay as they are.
