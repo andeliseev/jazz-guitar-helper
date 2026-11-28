@@ -18,8 +18,10 @@ import {
   circlePlace,
   defaultScale,
   fretText,
+  guessKey,
   keyChords,
   keyName,
+  keyShift,
   keySignature,
   lengthName,
   scaleChoices,
@@ -437,6 +439,46 @@ test('transposes progressions, keeping their spelling together', () => {
     [['Gm7', 'ii', 4, 'dorian'], ['C7', 'V', 4, 'mixolydian'], ['Fmaj7', 'I', 8, 'ionian']],
   );
   assert.deepEqual(['C', 'F♯', 'B♭', 'B'].map((k) => transposeKey(k, 5)), ['F', 'B', 'E♭', 'E']);
+});
+
+test('guesses the key a progression is in', () => {
+  const guess = (text) => {
+    const found = guessKey(parseChords(text).chords);
+    return keyName(found.key, found.minor);
+  };
+  assert.equal(guess('G#m'), 'G♯ minor');
+  assert.equal(guess('Am7'), 'A minor');
+  assert.equal(guess('Cmaj7'), 'C major');
+  assert.equal(guess('G7'), 'G major');
+  assert.equal(guess('Dm7 G7'), 'C major');
+  assert.equal(guess('Dm7 G7 Cmaj7'), 'C major');
+  assert.equal(guess('Cmaj7 Am7 Dm7 G7'), 'C major');
+  assert.equal(guess('Em7 A7 Dm7 G7'), 'C major');
+  assert.equal(guess('Bm7b5 E7 Am6'), 'A minor');
+  assert.equal(guess('Fmaj7 Bbmaj7'), 'F major');
+  // A ii–V–I in C, then one in G: where it ends.
+  assert.equal(guess('Dm7 G7 Cmaj7 Am7 D7 Gmaj7'), 'G major');
+  assert.equal(guessKey([]), null);
+  // Every ready-made progression, in every key, is in the key it was made in.
+  for (const preset of PRESETS) {
+    for (const key of KEYS) {
+      assert.deepEqual(guessKey(presetChords(preset.id, key)), { key, minor: !!preset.minor }, `${preset.name} in ${key}`);
+    }
+  }
+});
+
+test('moves between keys as far as they are apart on the circle', () => {
+  // C to G is a place clockwise, a fifth up: Am7, the vi in C, is Em7 in G.
+  assert.equal(keyShift('C', false, 'G', false), 7);
+  assert.equal(chordSymbol(transposeChords([chord('Am7')], keyShift('C', false, 'G', false))[0]), 'Em7');
+  // Back, and further round: G to C is up a fourth; C to D♭ is 7 places, up a half step.
+  assert.equal(keyShift('G', false, 'C', false), 5);
+  assert.equal(keyShift('C', false, 'D♭', false), 1);
+  // A key and its relative minor share a place; minor keys move as their places do.
+  assert.equal(keyShift('C', false, 'A', true), 0);
+  assert.equal(keyShift('A', true, 'E', true), 7);
+  assert.equal(keyShift('C', false, 'E', true), 7);
+  assert.equal(keyShift('D♭', true, 'E♭', true), 2);
 });
 
 test('moves a pinned voicing with its chord', () => {

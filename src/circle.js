@@ -40,19 +40,22 @@ function sector(c, r0, r1, index, inset = 0) {
 
 /** What a place says under the mouse. */
 function placeTitle(ring, place) {
-  if (ring === 0) return `${keyName(place.key)}${signature(keySignature(place.key))}. Click for presets in this key.`;
-  if (ring === 1) return `${keyName(place.minorKey, true)}${signature(keySignature(place.minorKey, true))}. Click for presets in this key.`;
+  const click = '. Click to move the progression to this key; the presets come in it too. Shift-click to name it the key without moving the chords.';
+  if (ring === 0) return `${keyName(place.key)}${signature(keySignature(place.key))}${click}`;
+  if (ring === 1) return `${keyName(place.minorKey, true)}${signature(keySignature(place.minorKey, true))}${click}`;
   return `${place.half}: the vii of ${keyName(place.key)}, the ii of ${keyName(place.minorKey, true)}`;
 }
 
 const signature = (sig) => (sig ? `, ${sig}` : ', no sharps or flats');
 
 /**
- * The circle, `size` px across. `key` is the presets' key and `minor` whether it's its minor; `keys`
- * its seven places (keyChords); `marks` the places of the progression's chords, the first chord's
- * color on each ({ ring, index, cls }); `playing` the place of the chord playing, or null.
+ * The circle, `size` px across. `key` is the key and `minor` whether it's its minor, `guessed` when
+ * it was guessed from the chords (said in the middle); `keys` its seven places (keyChords); `marks`
+ * the places of the progression's chords, the first chord's color on each ({ ring, index, cls });
+ * `playing` the place of the chord playing, and `next` the key it goes to as it starts again (a
+ * key clicked while playing), or null.
  */
-export function circleMarkup(size, { key, minor, keys, marks, playing }) {
+export function circleMarkup(size, { key, minor, guessed, keys, marks, playing, next }) {
   const c = size / 2;
   const R = size / 2 - 1;
   const inKey = new Map(keys.map((k) => [`${k.ring} ${k.index}`, k]));
@@ -82,10 +85,17 @@ export function circleMarkup(size, { key, minor, keys, marks, playing }) {
     const ring = RINGS[m.ring];
     out.push(`<path class="mark ${m.cls}" d="${sector(c, ring.from * R, ring.to * R, m.index, OUTLINE_INSET)}"/>`);
   }
+  // Where it's going next: dashed, on the edge of its place.
+  if (next) {
+    const ring = RINGS[next.ring];
+    out.push(`<path class="next" d="${sector(c, ring.from * R, ring.to * R, next.index, 0.5)}"/>`);
+  }
   const sig = keySignature(key, minor);
+  const up = guessed ? 7 : 0;
   out.push(
-    `<text class="center-key" x="${round(c)}" y="${round(c - 8)}">${keyName(key, minor)}</text>`,
-    `<text class="center-sig" x="${round(c)}" y="${round(c + 10)}">${sig || 'no ♯ or ♭'}</text>`,
+    `<text class="center-key" x="${round(c)}" y="${round(c - 8 - up)}">${keyName(key, minor)}</text>`,
+    `<text class="center-sig" x="${round(c)}" y="${round(c + 10 - up)}">${sig || 'no ♯ or ♭'}</text>`,
   );
+  if (guessed) out.push(`<text class="center-sig" x="${round(c)}" y="${round(c + 17)}">guessed</text>`);
   return out.join('');
 }

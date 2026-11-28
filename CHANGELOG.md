@@ -4,6 +4,12 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+- A key clicked on the circle of fifths moves your progression there, each chord keeping its place in the key: Am7 in C becomes Em7 in G. While it plays, it finishes the progression first, with the circle marking where it's going, then moves; Undo takes it back.
+- Stopping no longer lets out a short, loud burst of the next chord.
+- The metronome starts with a Ride in swing, at 40%, and no count-in. Your own choices stay as they are.
+- The circle guesses the key of chords you type and says so (G♯m alone is in G♯ minor, Dm7 G7 Cmaj7 in C), so a key clicked moves them from the right place. Shift-click a key to name it without moving the chords. My presets keep their key.
+- The sound holds up better with the app minimized or behind other windows: the web view no longer slows down there, and the sound has more of a buffer.
+
 ## 0.2.4 (2026-11-28)
 
 - Circle of fifths under the presets: the key they're in, with its chords by roman numeral, and your progression's chords outlined in their colors, the one playing filled in. Click a key, major or minor, to have the presets in it.

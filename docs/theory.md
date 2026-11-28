@@ -158,9 +158,17 @@ The keys are named as in jazz charts (D♭, E♭, F♯, A♭, B♭). A minor pro
 
 `keyChords(key, minor)` gives a key's seven chords with their roman numerals, which on the circle are three places side by side, the key's own and the one on either side: in a major key IV I V outside, ii vi iii in the middle and viiø inside; in a minor key VI III VII, iv i v and iiø. `keySignature(key, minor)` counts the sharps or flats of the key's scale (natural minor for a minor key), spelled from its tonic, so E♭ minor has 6♭; `keyName` says "G major" or "C♯ minor".
 
+## Guessing the key
+
+`guessKey(chords)` names the key typed chords are most likely in, for the circle, of the 24 major and minor keys: the one whose own chords they use most. A chord that's one of the key's seventh chords counts 2: in a major key I maj7, ii m7, iii m7, IV maj7, V7, vi m7, viiø; in a minor key i m7 (or m6, m(maj7)), iiø, ♭III maj7, iv m7, v m7 or V7, ♭VI maj7, ♭VII7, vii°7. A dominant on a major key's tonic (a blues I7) counts 1, and any other chord on a note of the key's scale ½. The tonic chord counts 1½ more first and 2 more last (half that for an I7), since progressions end, and often start, on it; a V7 followed by the tonic 1 more. Even scores go to major, then to the key with fewer sharps or flats.
+
+So G♯m alone is in G♯ minor (its own i, first and last), G7 alone in G, Dm7 G7 in C, Dm7 G7 Cmaj7 in C, Bm7♭5 E7 Am6 in A minor, and a ii–V–I in C followed by one in G in G, where it ends; every ready-made progression in every key is in its own (the tests check). It reads a 12-bar blues in F as B♭ major, where most of its chords are at home; naming the key puts that right.
+
 ## Transposing
 
 `transposeChords(chords, semitones)` moves a progression up. Every root, and a slash chord's bass in what was typed, moves by the same number of letter names, so the chords keep their spelling to each other. Of the seven ways to count the letters, it takes the one with the fewest sharps and flats over all the chords' notes (a double one counting twice), flats when it's even, and never one that puts a double sharp or flat on a root or bass. A ii–V–I in C taken around the circle, up a fourth each time, goes F, B♭, E♭, A♭, D♭, G♭ (A♭m7 D♭7 G♭maj7 ties with G♯m7 C♯7 F♯maj7, and flats win), B (C♯m7 F♯7 Bmaj7, not D♭m7 G♭7 C♭maj7), E, A, D, G and back to C. Lengths, scales and roman numerals stay; a chord voiced as the nearest one keeps what was typed, moved (G7♯5♭9 up a fourth is C7♯5♭9, C E G♯ B♭ D♭).
+
+`keyShift(from, fromMinor, to, toMinor)` is how far up a progression moves from one key to another, for a key clicked on the circle: a fifth for each place the two are apart, so each chord keeps its place in the key (Am7, the vi in C, is Em7 in G; C to D♭, seven places round, is a half step up). A key and its relative minor share a place, so between them it's 0.
 
 `transposeKey(key, semitones)` moves a key from `KEYS`. `shiftVoicing(id, semitones, frets)` moves a pinned voicing with its chord: the same shape that many frets higher, or, when that goes past the last fret, an octave less lower; the smaller move when both fit, none when neither does.
 

@@ -753,6 +753,66 @@ export function keyChords(key, minor = false) {
   return found;
 }
 
+// Guessing a progression's key. Each quality's family, and the families a key's own chords have, by
+// how far their root is above its tonic: in major I maj7, ii m7, iii m7, IV maj7, V7, vi m7, viiø; in
+// minor i m7 (or m6), iiø, ♭III maj7, iv m7, v m7 or V7, ♭VI maj7, ♭VII7, vii°7.
+const FAMILY = {
+  maj7: 'maj',
+  maj6: 'maj',
+  augMaj7: 'maj',
+  dom7: 'dom',
+  sus4: 'dom',
+  dom7b5: 'dom',
+  aug7: 'dom',
+  m7: 'min',
+  m6: 'min',
+  mMaj7: 'min',
+  m7b5: 'half',
+  dim7: 'dim',
+};
+const KEY_CHORDS = {
+  major: { 0: ['maj'], 2: ['min'], 4: ['min'], 5: ['maj'], 7: ['dom'], 9: ['min'], 11: ['half'] },
+  minor: { 0: ['min'], 2: ['half'], 3: ['maj'], 5: ['min'], 7: ['min', 'dom'], 8: ['maj'], 10: ['dom'], 11: ['dim'] },
+};
+
+/**
+ * The key a progression is most likely in, of the 24 major and minor keys: the one whose own chords
+ * it uses most. A chord that's one of the key's seventh chords (KEY_CHORDS) counts 2, a dominant on
+ * a major key's tonic (a blues I7) 1, any other chord on a note of the key's scale ½. Its tonic chord
+ * counts 1½ more first and 2 more last (half that as an I7), and a V7 going to the tonic 1 more.
+ * Even scores go to major, then to fewer sharps or flats. So Dm7 G7 Cmaj7 is in C, G♯m alone in G♯
+ * minor and Dm7♭5 G7 Cm6 in C minor. { key (as KEYS names it), minor }, or null with no chords.
+ */
+export function guessKey(chords) {
+  if (!chords.length) return null;
+  const rootPc = (c) => mod(NATURAL[c.root.letter] + c.root.acc, 12);
+  let best = null;
+  for (const minor of [false, true]) {
+    const own = KEY_CHORDS[minor ? 'minor' : 'major'];
+    for (let tonic = 0; tonic < 12; tonic++) {
+      const at = (c) => ({ deg: mod(rootPc(c) - tonic, 12), family: FAMILY[c.quality] });
+      // How much a chord is this key's tonic: 1 as its I (or i), ½ as a blues I7.
+      const tonicness = (c) => {
+        const { deg, family } = at(c);
+        if (deg !== 0) return 0;
+        return own[0].includes(family) ? 1 : !minor && family === 'dom' ? 0.5 : 0;
+      };
+      let score = 1.5 * tonicness(chords[0]) + 2 * tonicness(chords.at(-1));
+      chords.forEach((c, i) => {
+        const { deg, family } = at(c);
+        if (own[deg]?.includes(family)) score += 2;
+        else if (!minor && deg === 0 && family === 'dom') score += 1;
+        else if (own[deg]) score += 0.5;
+        if (deg === 7 && family === 'dom' && i + 1 < chords.length && tonicness(chords[i + 1]) > 0) score += 1;
+      });
+      const signs = Number.parseInt(keySignature(KEYS[tonic], minor), 10) || 0;
+      const better = !best || score > best.score || (score === best.score && (minor < best.minor || (minor === best.minor && signs < best.signs)));
+      if (better) best = { score, minor, signs, key: KEYS[tonic] };
+    }
+  }
+  return { key: best.key, minor: best.minor };
+}
+
 /** "G major", "C♯ minor" (for D♭ with `minor`). */
 export function keyName(key, minor = false) {
   return minor ? `${minorName(key)} minor` : `${key} major`;
@@ -771,6 +831,16 @@ export function keySignature(key, minor = false) {
 /** A key (one of KEYS) moved up `semitones`, as KEYS names it. */
 export function transposeKey(key, semitones) {
   return KEYS[mod(KEYS.indexOf(key) + semitones, 12)];
+}
+
+/**
+ * How far up a progression moves from one key to another, in semitones (0–11): as far apart as the
+ * two are on the circle, a fifth a place, so each chord keeps its place in the key: Am7, the vi in
+ * C, is Em7 in G. A major key and its relative minor share a place, so between them nothing moves.
+ */
+export function keyShift(from, fromMinor, to, toMinor) {
+  const place = (key, minor) => circleIndex(KEYS.indexOf(key) + (minor ? 3 : 0));
+  return mod(7 * (place(to, toMinor) - place(from, fromMinor)), 12);
 }
 
 /** How many sharps and flats spelling a chord takes, its slash bass's too; a double one counts twice. */

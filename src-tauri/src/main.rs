@@ -9,6 +9,14 @@ mod update;
 use settings::{Settings, Store, Theme};
 use tauri::{Manager, State, WebviewWindow};
 
+/// WebView2's arguments. The metronome's sound is made in the web view, and Chromium slows a web
+/// view down when its window is minimized or covered by others: its timers wait, and its process
+/// gets a lower priority, so the sound stutters. These keep it at full speed. Setting arguments
+/// replaces the ones Tauri passes by default, so its three disabled features come first.
+#[cfg(windows)]
+const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
+    --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+
 /// The appearance and the page's saved state, read once at launch.
 #[tauri::command]
 fn load_state(store: State<'_, Store>) -> Settings {
@@ -60,9 +68,10 @@ fn main() {
             let window = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.theme(theme.window_theme());
             // The page draws its own title bar, so the app's name appears once, in the sidebar
             // (docs/ui.md#title-bar). On Windows the window has no system title bar and the page
-            // also draws the window buttons; Tauri keeps resizing at the edges.
+            // also draws the window buttons; Tauri keeps resizing at the edges. The web view keeps
+            // its speed in the background (WEBVIEW_ARGS).
             #[cfg(windows)]
-            let window = window.decorations(false);
+            let window = window.decorations(false).additional_browser_args(WEBVIEW_ARGS);
             // On macOS the system's buttons stay, over the sidebar above its brand, centered 26 px
             // down on the toolbar's first row: AppKit centers them 2 px above the inset. The title
             // bar is see-through, with its title hidden, and clicks under it reach the page. The

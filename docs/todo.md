@@ -5,7 +5,7 @@
 - The macOS build: the title bar (window buttons centered on the toolbar's first row, the brand under them, full screen), WKWebView rendering of the SVG boards, and the `.dmg` from the Release workflow. Everything so far was checked on Windows 11 (WebView2) and in Chromium.
 - Updates end to end: no release has been updated from yet. The first real test is 0.1.0 updating to the next version, on Windows and macOS (the relaunch after a Mac update is Unified Mail's, which works there). The Mac app is only ad-hoc signed, while Unified Mail updates itself with its own certificate. If macOS asks anything when this app updates itself, sign it with that certificate the way Unified Mail's workflow does (its `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` secrets, rcodesign, `signingIdentity` in `tauri.release.conf.json`).
 - Windows 10: the window buttons' glyphs fall back to Segoe MDL2 Assets there.
-- The steadier sound with the app in the background (the worker's clock, the longer look-ahead out of focus, playback-sized buffers) was checked in headless Edge and in the test app over CDP: the worker ticks under the app's CSP, the context runs with the larger buffers, and a busy page skips beats instead of playing them together. Not yet with the app actually behind other windows for a while, where Windows gives it less of the CPU, which is where the stutter was heard.
+- The sound with the app in the background. 0.2.4 gave the metronome a worker's clock, a longer look-ahead out of focus and playback-sized buffers; the stutter was heard less, but still. Now WebView2 also runs with Chromium's switches against slowing a minimized or covered window down (`WEBVIEW_ARGS` in `main.rs`, checked on the test app's browser process), and the buffers are 0.1 s. Not yet heard with the app behind other windows for a while. If it still stutters, next: a lighter reverb (the convolver's 3 s tail is worked out on a background thread, which a busy computer can starve) and fewer oscillators per pad note.
 
 ## Gaps in current features
 
@@ -38,6 +38,7 @@
 - **Circle of fifths, more:** a chord clicked on it added to the progression; the tritone substitute across from a dominant; its keys reachable from the keyboard (the select is, today).
 - **Walking bass, more:** its own volume; a two-feel (half notes) for ballads and the head; enclosures and other approaches; the line on the staff.
 - **Around the circle, other ways round:** up a fifth, by half steps, by whole steps, or a random key each time.
+- **Guessing the key, better:** `guessKey` reads a 12-bar blues in F as B♭ major (its I7 and IV7 aren't a major key's own chords, its V7 is B♭'s); a blues shape (I7 IV7 I7 V7), or modal tunes, could be told apart. Each key's own name for its places would help too: the circle's labels are fixed, so G♯ minor's v shows as E♭m.
 - A Russian interface.
 
 ## Distribution

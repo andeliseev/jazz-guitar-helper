@@ -188,6 +188,8 @@ It runs the Tauri CLI's `icon` command twice and copies only the files `src-taur
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 src-tauri/target/debug/jazz-guitar-helper.exe
   ```
 
+  The variable may take the place of the arguments the app gives WebView2 itself (`WEBVIEW_ARGS` in `main.rs`, which keep it at full speed in the background); when what you check depends on them, add them to it. The arguments WebView2 runs with are on its browser process's command line: `Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'"`, the one without `--type=`.
+
 - Clear the app's state by deleting its data folder (see [architecture.md](architecture.md#storage)).
 
 ## Manual test checklist

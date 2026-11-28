@@ -17,9 +17,11 @@ import {
   chordTones,
   circlePlace,
   fretText,
+  guessKey,
   inversionName,
   keyChords,
   keyName,
+  keyShift,
   lengthName,
   notesOnNeck,
   parseChord,
@@ -144,10 +146,13 @@ function defaultUi() {
     // My presets: { id, name, chords } with the chords as the progression keeps them, minus ids.
     saved: [],
     nextPresetId: 1,
-    // The presets' key, and whether the circle of fifths shows it as a minor key (a minor preset
-    // loaded, or a minor key clicked); the circle shows under the presets unless folded (`circle`).
+    // The key: the progression's and the presets', and whether it's minor; the circle of fifths
+    // shows it under the presets unless folded (`circle`). `keyFrom` says where it came from: 'set'
+    // by a preset, a key clicked or named; or 'guess', from typed chords (guessKey), guessed again
+    // as they change.
     key: 'C',
     minor: false,
+    keyFrom: 'set',
     circle: true,
     // What the boards show: `voicings` of the drop type, or every note of each chord (`tones`).
     mode: 'tones',
@@ -169,15 +174,15 @@ function defaultUi() {
     // while playing only that chord's board and the next one's (Follow). Around the circle (under
     // the circle of fifths), each time round is a fifth lower, in the next key.
     bpm: 100,
-    countIn: true,
+    countIn: false,
     follow: false,
     aroundCircle: false,
-    // The click's sound (CLICKS) and how loud it is, 0–100.
-    click: 'tick',
-    clickVolume: 70,
-    // Its rhythm (GROOVES): every beat, 2 and 4, or the ride's swing; and for swing, where the
-    // swung eighth falls, as a share of the beat (50 straight, 67 a triplet, 75 dotted).
-    groove: 'every',
+    // The click's sound (CLICKS) and how loud it is, 0–100: at first a ride cymbal, under the chords.
+    click: 'ride',
+    clickVolume: 40,
+    // Its rhythm (GROOVES): every beat, 2 and 4, or the ride's swing, the first; and for swing,
+    // where the swung eighth falls, as a share of the beat (50 straight, 67 a triplet, 75 dotted).
+    groove: 'swing',
     swing: 67,
     // The chords' sound while playing (SOUNDS): off, plucked, or a pad held for a bar at a time;
     // how much reverb (`space`) and how loud (`volume`), 0–100; and the bass (BASSES): none, the
@@ -218,12 +223,19 @@ function sanitize(saved) {
   if (Array.isArray(saved.saved)) {
     ui.saved = saved.saved
       .filter((p) => p && Number.isInteger(p.id) && typeof p.name === 'string' && p.name.trim() && Array.isArray(p.chords))
-      .map((p) => ({ id: p.id, name: p.name.trim(), chords: p.chords.map(cleanChord).filter(Boolean) }))
+      .map((p) => ({
+        id: p.id,
+        name: p.name.trim(),
+        chords: p.chords.map(cleanChord).filter(Boolean),
+        // The key it was saved in; older ones have none, and are guessed when loaded.
+        ...(KEYS.includes(p.key) ? { key: p.key, minor: !!p.minor } : {}),
+      }))
       .filter((p) => p.chords.length);
   }
   ui.nextPresetId = Math.max(Number.isInteger(saved.nextPresetId) ? saved.nextPresetId : 1, ...ui.saved.map((p) => p.id + 1), 1);
   if (KEYS.includes(saved.key)) ui.key = saved.key;
   ui.minor = !!saved.minor;
+  if (saved.keyFrom === 'guess') ui.keyFrom = 'guess';
   ui.circle = saved.circle !== false;
   if (['tones', 'voicings'].includes(saved.mode)) ui.mode = saved.mode;
   if (DROPS[saved.drop]) ui.drop = saved.drop;
@@ -252,11 +264,13 @@ function sanitize(saved) {
   // `bass` was on or off before the walking line: on was the root.
   if (BASSES[saved.bass]) ui.bass = saved.bass;
   else if (saved.bass === false) ui.bass = 'off';
-  // `click` was on or off before it had sounds: on was the tick.
+  // `click` was on or off before it had sounds: on was the tick. Saved before it had rhythms, it
+  // played every beat.
   if (CLICKS[saved.click]) ui.click = saved.click;
+  else if (typeof saved.click === 'boolean') ui.click = saved.click ? 'tick' : 'off';
   if (GROOVES[saved.groove]) ui.groove = saved.groove;
+  else if (saved.click !== undefined) ui.groove = 'every';
   if (Number.isInteger(saved.swing) && saved.swing >= SWING_RANGE[0] && saved.swing <= SWING_RANGE[1]) ui.swing = saved.swing;
-  else if (saved.click === false) ui.click = 'off';
   // `sound` was on or off before there were pads: off stays off, on was the pluck.
   if (SOUNDS[saved.sound]) ui.sound = saved.sound;
   else if (typeof saved.sound === 'boolean') ui.sound = saved.sound ? 'pluck' : 'off';
@@ -435,7 +449,21 @@ function renderCircle() {
   svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
   svg.setAttribute('width', size);
   svg.setAttribute('height', size);
-  svg.innerHTML = circleMarkup(size, { key: ui.key, minor: ui.minor, keys: keyChords(ui.key, ui.minor), marks, playing: circlePlaying() });
+  // A key clicked while playing, where the progression goes as it starts again.
+  const { nextKey } = player;
+  const next = nextKey && {
+    ring: nextKey.minor ? 1 : 0,
+    index: CIRCLE.findIndex((p) => (nextKey.minor ? p.minorKey : p.key) === nextKey.key),
+  };
+  svg.innerHTML = circleMarkup(size, {
+    key: ui.key,
+    minor: ui.minor,
+    guessed: ui.keyFrom === 'guess' && ui.chords.length > 0,
+    keys: keyChords(ui.key, ui.minor),
+    marks,
+    playing: circlePlaying(),
+    next,
+  });
 }
 
 /** The place on the circle of the chord playing, with its color, or null. */
@@ -958,6 +986,9 @@ function renderStaff() {
 const LOOKAHEAD_S = 0.2;
 const AWAY_LOOKAHEAD_S = 1.5;
 const LATE_S = 0.05;
+// How much sound the audio system holds ready, in seconds: the larger, the less a busy computer
+// breaks it up.
+const AUDIO_LATENCY_S = 0.1;
 // The scheduler runs this often, from a worker's timer (clock.js).
 const SCHEDULE_MS = 25;
 const STRUM_S = 0.028;
@@ -1014,6 +1045,8 @@ const BASS_LEVEL = 0.5;
 // from its own key, `home` what it was before (the chords, pins and key) and `moved` how it was
 // left after the last move, to tell whether it was changed since. `line` is this time round's
 // walking bass, `from` the note the last one led to, `seed` makes each Play's lines different.
+// `resound`: the progression moved at once (Undo), so the chord sounds again at the next beat.
+// `nextKey`: a key clicked on the circle while playing, { key, minor }, reached as it starts again.
 const player = {
   ctx: null,
   mix: null,
@@ -1033,6 +1066,8 @@ const player = {
   line: null,
   from: null,
   seed: 1,
+  resound: false,
+  nextKey: null,
 };
 
 // The click's sounds: Tick (a short triangle), Wood (a woodblock: two sines and a knock of noise),
@@ -1104,6 +1139,8 @@ function startPlaying() {
   player.passes = 0;
   player.line = null;
   player.from = null;
+  player.resound = false;
+  player.nextKey = null;
   player.seed = Math.floor(Math.random() * 1e6);
   renderPlayer();
   if (state.ui.follow) renderBoards();
@@ -1118,9 +1155,11 @@ function stopPlaying() {
   fadeVoices();
   player.shown = null;
   renderPlayer();
-  // Around the circle, back in the progression's own key, which draws it all again; otherwise every
-  // board again, as tall as the slider says, and Overlay's chords side by side again.
-  if (player.shift) goHome();
+  // A key clicked while playing that wasn't reached yet: there now. Around the circle, back in the
+  // progression's own key. Either draws it all again; otherwise every board again, as tall as the
+  // slider says, and Overlay's chords side by side again.
+  if (player.nextKey) moveToNext();
+  else if (player.shift) goHome();
   else if (followed || state.ui.view === 'overlay') renderBoards();
   markPlaying();
 }
@@ -1168,7 +1207,7 @@ function schedule() {
   // Behind another window or minimized, further ahead: its timers may wake up late.
   const ahead = document.hidden || !document.hasFocus() ? AWAY_LOOKAHEAD_S : LOOKAHEAD_S;
   // Sound reaches the speakers this long after its time; the screen waits for it.
-  const latency = player.ctx ? Math.min(0.3, (player.ctx.baseLatency || 0) + (player.ctx.outputLatency || 0)) : 0;
+  const latency = player.ctx ? Math.min(0.5, (player.ctx.baseLatency || 0) + (player.ctx.outputLatency || 0)) : 0;
   // Far behind (the computer slept, say): carry on from now.
   if (player.next < now - 1) player.next = now + 0.05;
   while (player.next < now + ahead) {
@@ -1188,9 +1227,11 @@ function schedule() {
     if (time > now - LATE_S) {
       if (player.ctx) {
         clickBeat(beat, time, beatS);
-        if (span && (beat === span.start || mod(beat, 4) === 0)) {
+        // As a chord starts, at each bar it lasts into, and at once after the progression moved.
+        if (span && (player.resound || beat === span.start || mod(beat, 4) === 0)) {
           const until = Math.min(span.start + span.beats, (Math.floor(beat / 4) + 1) * 4);
           chordSound(span.chord, time, (until - beat) * beatS);
+          player.resound = false;
         }
         if (span && state.ui.bass === 'walking') bassSound(bassLine(spans)[beat], time, beatS);
       }
@@ -1208,7 +1249,9 @@ function schedule() {
  * turned off); the walking bass starts a new line where the last one led.
  */
 function startPass() {
-  if (player.passes > 0 && (state.ui.aroundCircle || player.shift)) moveKey();
+  // A key clicked meanwhile (or during the count-in) comes first; around the circle goes on from there.
+  if (player.nextKey) moveToNext();
+  else if (player.passes > 0 && (state.ui.aroundCircle || player.shift)) moveKey();
   player.passes += 1;
   player.from = player.line?.landing ?? player.from;
   player.line = null;
@@ -1252,6 +1295,74 @@ function settle() {
   player.passes = 0;
 }
 
+/**
+ * A key clicked on the circle of fifths: the progression moves there, each chord keeping its place
+ * in the key (Am7, the vi in C, is Em7 in G; keyShift), and the presets come in it. While playing,
+ * it plays to its end first and moves as it starts again (`nextKey`, startPass), so a key can be
+ * changed by hand without cutting a chord off; the circle marks where it's going, and Stop takes it
+ * there at once. Around the circle, it goes on from that key. A toast offers Undo.
+ */
+function moveToKey(key, minor) {
+  const { ui } = state;
+  const shift = ui.chords.length ? keyShift(ui.key, ui.minor, key, minor) : 0;
+  if (player.playing && shift) {
+    player.nextKey = { key, minor };
+    renderCircle();
+    markPlaying();
+    toast(`To ${keyName(key, minor)} at the end of the progression`, 'Undo', () => {
+      player.nextKey = null;
+      renderCircle();
+      markPlaying();
+    });
+    return;
+  }
+  // The key it's in, or its relative minor or major: nothing to move, it's only named.
+  player.nextKey = null;
+  const before = { chords: ui.chords, pins: ui.pins, anchor: ui.anchor, autoAnchor: ui.autoAnchor, key: ui.key, minor: ui.minor, keyFrom: ui.keyFrom };
+  if (shift) {
+    transposeProgression(shift);
+    settle();
+  }
+  Object.assign(ui, { key, minor, keyFrom: 'set' });
+  render();
+  if (!shift) return;
+  toast(`Moved to ${keyName(key, minor)}`, 'Undo', () => {
+    Object.assign(state.ui, before);
+    retune();
+    settle();
+    render();
+  });
+}
+
+/** The key clicked while playing, reached: at the end of the progression, or on Stop. */
+function moveToNext() {
+  const { ui } = state;
+  const { key, minor } = player.nextKey;
+  player.nextKey = null;
+  const shift = keyShift(ui.key, ui.minor, key, minor);
+  if (shift) transposeProgression(shift);
+  Object.assign(ui, { key, minor, keyFrom: 'set' });
+  settle();
+  render();
+}
+
+/**
+ * The key named, with Shift on the circle or in the select by the presets: the chords stay where
+ * they are, for a guess that got it wrong, and the next key clicked moves them from this one.
+ */
+function nameKey(key, minor) {
+  Object.assign(state.ui, { key, minor, keyFrom: 'set' });
+  renderSidebar();
+  scheduleSave();
+}
+
+/** The progression moved while playing: what's sounding fades, and its chord sounds again from the next beat. */
+function retune() {
+  if (!player.playing) return;
+  fadeVoices();
+  player.resound = true;
+}
+
 /** The progression `semitones` higher, its pinned voicings moved with it, and the presets' key. */
 function transposeProgression(semitones) {
   const { ui } = state;
@@ -1281,10 +1392,16 @@ function signature() {
  * It leads into the chord that comes next: the first again, around the circle in the next key.
  */
 function bassLine(spans) {
+  const { ui } = state;
   const chords = spans.map((s) => s.chord);
-  const made = chords.map((c) => `${c.root.letter}${c.root.acc}${c.quality}${c.beats}`).join();
+  // How far the first chord moves for the next time round: to a key clicked, around the circle,
+  // or back home.
+  const { nextKey } = player;
+  const shift = nextKey ? keyShift(ui.key, ui.minor, nextKey.key, nextKey.minor) : ui.aroundCircle ? AROUND_STEP : -player.shift;
+  // Made again with the same seed when that changes: the same line up to its last bar, which then
+  // leads somewhere else.
+  const made = chords.map((c) => `${c.root.letter}${c.root.acc}${c.quality}${c.beats}`).join() + `>${shift}`;
   if (player.line?.made !== made) {
-    const shift = state.ui.aroundCircle ? AROUND_STEP : -player.shift;
     const next = transposeChords([chords[0]], shift)[0];
     player.line = { ...walkingBass(chords, { next, from: player.from, seed: player.seed + player.passes }), made };
   }
@@ -1339,8 +1456,10 @@ function markPlaying() {
   const { ui } = state;
   const bars = Math.ceil(ui.chords.reduce((sum, c) => sum + c.beats, 0) / 4);
   const chord = id != null ? ui.chords.find((c) => c.id === id) : null;
-  // Around the circle, the key it's in now: "in F", "in C♯m".
-  const key = ui.aroundCircle || player.shift ? ` · in ${ui.minor ? keyName(ui.key, true).replace(' minor', 'm') : ui.key}` : '';
+  // Around the circle, the key it's in now: "in F", "in C♯m"; and a key clicked, where it goes next.
+  const short = (k, minor) => (minor ? keyName(k, true).replace(' minor', 'm') : k);
+  const next = player.nextKey ? ` · next ${short(player.nextKey.key, player.nextKey.minor)}` : '';
+  const key = (ui.aroundCircle || player.shift ? ` · in ${short(ui.key, ui.minor)}` : '') + next;
   $('#play-status').textContent = !shown
     ? ''
     : shown.beat < 0
@@ -1361,17 +1480,17 @@ function renderPlayer() {
 }
 
 /**
- * The audio context, made on the first Play (a click or a key), as browsers allow. It asks for the
- * larger buffers meant for playback rather than for playing along live: nothing here answers a key
- * at once, and they keep the sound whole while the app is in the background and gets less of the
- * computer.
+ * The audio context, made on the first Play (a click or a key), as browsers allow. It asks for
+ * large buffers (AUDIO_LATENCY_S) rather than the small ones for playing along live: nothing here
+ * answers a key at once, and they keep the sound whole while the app is in the background and gets
+ * less of the computer. The screen waits as long for the sound (schedule).
  */
 function audio() {
   if (!player.ctx) {
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) return null;
     try {
-      player.ctx = new Context({ latencyHint: 'playback' });
+      player.ctx = new Context({ latencyHint: AUDIO_LATENCY_S });
     } catch {
       try {
         player.ctx = new Context();
@@ -1450,7 +1569,8 @@ function tick(time, accent, level = 1) {
   const ctx = player.ctx;
   const kind = state.ui.click;
   if (kind === 'off') return;
-  // A sound that dies away: `peak` reached at once, gone after `length` seconds.
+  // A sound that dies away: `peak` reached at once, gone after `length` seconds. Kept with the
+  // voices, so Stop silences the clicks scheduled ahead too.
   const envelope = (peak, length) => {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, time);
@@ -1459,24 +1579,29 @@ function tick(time, accent, level = 1) {
     gain.connect(player.mix.click);
     return gain;
   };
+  const keep = (gain, nodes, peak, length) => player.voices.push({ gain, nodes, start: time, stop: time + length + 0.01, level: peak * level });
   const tone = (type, freq, peak, length) => {
     const osc = ctx.createOscillator();
+    const gain = envelope(peak, length);
     osc.type = type;
     osc.frequency.value = freq;
-    osc.connect(envelope(peak, length));
+    osc.connect(gain);
     osc.start(time);
     osc.stop(time + length + 0.01);
+    keep(gain, [osc], peak, length);
   };
   const noise = (filterType, freq, q, peak, length) => {
     const source = ctx.createBufferSource();
+    const gain = envelope(peak, length);
     source.buffer = noiseBuffer();
     const filter = ctx.createBiquadFilter();
     filter.type = filterType;
     filter.frequency.value = freq;
     filter.Q.value = q;
-    source.connect(filter).connect(envelope(peak, length));
+    source.connect(filter).connect(gain);
     source.start(time);
     source.stop(time + length + 0.01);
+    keep(gain, [source], peak, length);
   };
   if (kind === 'tick') {
     tone('triangle', accent ? 1760 : 1320, accent ? 0.5 : 0.3, 0.045);
@@ -1489,7 +1614,8 @@ function tick(time, accent, level = 1) {
   } else if (kind === 'ride') {
     // Six square waves at clashing pitches, as drum machines make cymbals, kept to the highs and
     // left to ring; a sine adds the bell's ping.
-    const out = envelope(accent ? 0.24 : 0.16, accent ? 1.1 : 0.8);
+    const [peak, length] = accent ? [0.24, 1.1] : [0.16, 0.8];
+    const out = envelope(peak, length);
     const band = ctx.createBiquadFilter();
     band.type = 'bandpass';
     band.frequency.value = 8500;
@@ -1498,14 +1624,16 @@ function tick(time, accent, level = 1) {
     high.type = 'highpass';
     high.frequency.value = 5500;
     band.connect(high).connect(out);
-    for (const freq of [205.3, 304.4, 369.6, 522.7, 540, 800]) {
+    const partials = [205.3, 304.4, 369.6, 522.7, 540, 800].map((freq) => {
       const osc = ctx.createOscillator();
       osc.type = 'square';
       osc.frequency.value = freq;
       osc.connect(band);
       osc.start(time);
       osc.stop(time + 1.2);
-    }
+      return osc;
+    });
+    keep(out, partials, peak, length);
     tone('sine', 2640, accent ? 0.05 : 0.03, 0.5);
   } else {
     tone('sine', accent ? 1320 : 880, accent ? 0.45 : 0.3, 0.09);
@@ -1576,7 +1704,7 @@ function bassSound(midi, time, seconds) {
     osc.stop(stop);
     nodes.push(osc);
   }
-  player.voices.push({ gain, nodes, stop });
+  player.voices.push({ gain, nodes, start: time, stop, level: BASS_LEVEL });
 }
 
 /** One note of a pad, from `start` to `end`, then fading over its release. */
@@ -1619,21 +1747,37 @@ function pad(midi, start, end, sound, level) {
     osc.stop(stop);
     nodes.push(osc);
   }
-  player.voices.push({ gain, nodes, stop });
+  player.voices.push({ gain, nodes, start, stop, level });
 }
 
-/** Stopping: the pads still sounding fade out in a moment instead of ringing on. */
+/**
+ * Stopping, or the progression moving at once: what's sounding fades out in a moment instead of
+ * ringing on, and what's scheduled ahead (the next beat's click and bass, the next bar's chord) never
+ * starts. A note not started yet still has its gain at 1, before its envelope begins: holding that
+ * value, as fading used to, let it out at full loudness.
+ */
 function fadeVoices() {
   const ctx = player.ctx;
   if (!ctx) return;
   const t = ctx.currentTime;
   for (const v of player.voices) {
-    v.gain.gain.cancelScheduledValues(t);
-    v.gain.gain.setValueAtTime(v.gain.gain.value, t);
-    v.gain.gain.linearRampToValueAtTime(0, t + 0.25);
+    const gain = v.gain.gain;
+    const ahead = v.start > t;
+    if (ahead) {
+      gain.cancelScheduledValues(0);
+      gain.setValueAtTime(0, t);
+    } else {
+      if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(t);
+      else {
+        gain.cancelScheduledValues(t);
+        gain.setValueAtTime(Math.min(gain.value, v.level), t);
+      }
+      gain.linearRampToValueAtTime(0, t + 0.25);
+    }
     for (const node of v.nodes) {
       try {
-        node.stop(t + 0.3);
+        // Stopped before it starts, a note never plays.
+        node.stop(ahead ? t : t + 0.3);
       } catch {
         // Already stopped.
       }
@@ -1671,6 +1815,7 @@ function pluck(midi, time, level) {
   gain.gain.value = level;
   source.connect(gain).connect(player.mix.chords);
   source.start(time);
+  player.voices.push({ gain, nodes: [source], start: time, stop: time + buffer.duration, level });
 }
 
 // Pins
@@ -1736,27 +1881,47 @@ function newChord(c) {
 
 function addChords(chords) {
   const { ui } = state;
-  // Chords typed into an empty progression start a new one, with no name yet.
-  if (!ui.chords.length) ui.title = '';
+  // Chords typed into an empty progression start a new one, with no name yet, in the key they
+  // seem to be in.
+  if (!ui.chords.length) {
+    ui.title = '';
+    ui.keyFrom = 'guess';
+  }
   for (const c of chords) ui.chords.push(newChord(c));
+  followKey();
   render();
+}
+
+/**
+ * A key the app guessed from typed chords follows them: guessed again whenever they change. One
+ * that was set (a preset's, a key clicked or named) stays.
+ */
+function followKey() {
+  const { ui } = state;
+  if (ui.keyFrom !== 'guess') return;
+  const guess = guessKey(ui.chords);
+  if (guess) Object.assign(ui, guess);
 }
 
 /**
  * A preset's chords in place of the progression, or with `append` after it; a toast, naming it
  * `label`, offers Undo. Replacing starts with no voicing pinned, and `title` becomes the name
- * Save offers (so does adding to an empty progression).
+ * Save offers (so does adding to an empty progression); its key is `key` ({ key, minor }), or
+ * else guessed from its chords. Added after other chords, they keep the key they're in.
  */
-function loadChords(chords, title, append, label = title) {
+function loadChords(chords, title, append, label = title, key = null) {
   const { ui } = state;
-  const before = { chords: ui.chords, pins: ui.pins, anchor: ui.anchor, autoAnchor: ui.autoAnchor, title: ui.title };
+  const before = { chords: ui.chords, pins: ui.pins, anchor: ui.anchor, autoAnchor: ui.autoAnchor, title: ui.title, key: ui.key, minor: ui.minor, keyFrom: ui.keyFrom };
   const loaded = chords.map(newChord);
   if (append && ui.chords.length) ui.chords = [...ui.chords, ...loaded];
   else {
     Object.assign(ui, { chords: loaded, pins: {}, anchor: null, autoAnchor: false, title });
+    if (key) Object.assign(ui, { key: key.key, minor: key.minor, keyFrom: 'set' });
+    else ui.keyFrom = 'guess';
     // Loaded while playing around the circle, it stays in the key it was loaded in.
     settle();
   }
+  followKey();
   render();
   toast(`${append ? 'Added' : 'Loaded'} ${label}`, 'Undo', () => {
     Object.assign(state.ui, before);
@@ -1767,13 +1932,15 @@ function loadChords(chords, title, append, label = title) {
 function loadPreset(id, append) {
   const preset = PRESETS.find((p) => p.id === id);
   // The circle of fifths shows the key it's in, major or minor.
-  state.ui.minor = !!preset.minor;
-  loadChords(presetChords(id, state.ui.key), `${preset.name} in ${presetKey(id, state.ui.key)}`, append);
+  const key = { key: state.ui.key, minor: !!preset.minor };
+  loadChords(presetChords(id, state.ui.key), `${preset.name} in ${presetKey(id, state.ui.key)}`, append, undefined, key);
 }
 
 function loadSaved(id, append) {
   const preset = state.ui.saved.find((p) => p.id === id);
-  if (preset) loadChords(preset.chords, preset.name, append, `“${preset.name}”`);
+  if (!preset) return;
+  const key = preset.key ? { key: preset.key, minor: !!preset.minor } : null;
+  loadChords(preset.chords, preset.name, append, `“${preset.name}”`, key);
 }
 
 /** Save: a name field under My presets, with the name of the preset loaded last, or the chords. */
@@ -1798,9 +1965,11 @@ function savePreset(name) {
   name = name.trim();
   if (!name || !ui.chords.length) return;
   const chords = ui.chords.map(({ id, hidden, ...chord }) => ({ ...chord, root: { ...chord.root } }));
+  // With the key it's in, for the circle of fifths when it's loaded.
+  const kept = { name, chords, key: ui.key, minor: ui.minor };
   const before = ui.saved;
   const same = ui.saved.find((p) => p.name.toLowerCase() === name.toLowerCase());
-  ui.saved = same ? ui.saved.map((p) => (p === same ? { ...p, name, chords } : p)) : [...ui.saved, { id: ui.nextPresetId++, name, chords }];
+  ui.saved = same ? ui.saved.map((p) => (p === same ? { ...p, ...kept } : p)) : [...ui.saved, { id: ui.nextPresetId++, ...kept }];
   ui.title = name;
   stopSaving();
   renderSaved();
@@ -1938,10 +2107,12 @@ function removeChord(index) {
   const [chord] = ui.chords.splice(index, 1);
   const pin = ui.pins[chord.id];
   delete ui.pins[chord.id];
+  followKey();
   render();
   toast(`Removed ${chordSymbol(chord)}`, 'Undo', () => {
     ui.chords.splice(Math.min(index, ui.chords.length), 0, chord);
     if (pin) ui.pins[chord.id] = pin;
+    followKey();
     render();
   });
 }
@@ -1949,8 +2120,9 @@ function removeChord(index) {
 function clearChords() {
   const { ui } = state;
   if (!ui.chords.length) return;
-  const before = { chords: ui.chords, pins: ui.pins, anchor: ui.anchor, autoAnchor: ui.autoAnchor, title: ui.title };
-  Object.assign(ui, { chords: [], pins: {}, anchor: null, autoAnchor: false, title: '' });
+  const before = { chords: ui.chords, pins: ui.pins, anchor: ui.anchor, autoAnchor: ui.autoAnchor, title: ui.title, keyFrom: ui.keyFrom };
+  // The key stays until chords come: typed ones are guessed, a preset brings its own.
+  Object.assign(ui, { chords: [], pins: {}, anchor: null, autoAnchor: false, title: '', keyFrom: 'guess' });
   settle();
   render();
   toast('Cleared the progression', 'Undo', () => {
@@ -1964,6 +2136,7 @@ function moveChordTo(from, to) {
   const { chords } = state.ui;
   const [chord] = chords.splice(from, 1);
   chords.splice(to, 0, chord);
+  followKey();
   render();
 }
 
@@ -1996,6 +2169,7 @@ function editChord(id) {
           chord.scale = undefined;
           delete ui.pins[chord.id];
         }
+        followKey();
       } else {
         toast(`Couldn't read “${text}”. ${CHORD_HELP}`);
       }
@@ -2309,27 +2483,24 @@ function bindEvents() {
   });
   bindSuggestions();
   $('#clear').addEventListener('click', clearChords);
-  $('#key').addEventListener('change', (e) => {
-    state.ui.key = e.target.value;
-    renderSidebar();
-    scheduleSave();
-  });
+  // The key named, the chords left where they are.
+  $('#key').addEventListener('change', (e) => nameKey(e.target.value, state.ui.minor));
   // Presets: a click puts one in place of the progression, its + adds it to the end.
   $('#presets').addEventListener('click', (e) => {
     const item = e.target.closest('.preset');
     if (item) loadPreset(item.dataset.preset, !!e.target.closest('.append'));
   });
   $('#empty-add').addEventListener('click', () => loadPreset('ii-V-I', false));
-  // The circle of fifths: a major or minor key clicked is the presets' key; its heading folds it.
+  // The circle of fifths: a major or minor key clicked moves the progression there and is the
+  // presets' key; with Shift, it only becomes the key. Its heading folds it.
   $('#circle-svg').addEventListener('click', (e) => {
     const place = e.target.closest('.pick');
     if (!place) return;
     const at = CIRCLE[Number(place.dataset.index)];
     const minor = place.dataset.ring === '1';
-    state.ui.key = minor ? at.minorKey : at.key;
-    state.ui.minor = minor;
-    renderSidebar();
-    scheduleSave();
+    const key = minor ? at.minorKey : at.key;
+    if (e.shiftKey) nameKey(key, minor);
+    else moveToKey(key, minor);
   });
   $('#circle-fold').addEventListener('click', () => {
     state.ui.circle = !state.ui.circle;
