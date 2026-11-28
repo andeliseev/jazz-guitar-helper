@@ -5,13 +5,14 @@
 - The macOS build: the title bar (window buttons centered on the toolbar's first row, the brand under them, full screen), WKWebView rendering of the SVG boards, and the `.dmg` from the Release workflow. Everything so far was checked on Windows 11 (WebView2) and in Chromium.
 - Updates end to end: no release has been updated from yet. The first real test is 0.1.0 updating to the next version, on Windows and macOS (the relaunch after a Mac update is Unified Mail's, which works there). The Mac app is only ad-hoc signed, while Unified Mail updates itself with its own certificate. If macOS asks anything when this app updates itself, sign it with that certificate the way Unified Mail's workflow does (its `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` secrets, rcodesign, `signingIdentity` in `tauri.release.conf.json`).
 - Windows 10: the window buttons' glyphs fall back to Segoe MDL2 Assets there.
+- The steadier sound with the app in the background (the worker's clock, the longer look-ahead out of focus, playback-sized buffers) was checked in headless Edge and in the test app over CDP: the worker ticks under the app's CSP, the context runs with the larger buffers, and a busy page skips beats instead of playing them together. Not yet with the app actually behind other windows for a while, where Windows gives it less of the CPU, which is where the stutter was heard.
 
 ## Gaps in current features
 
 - Voice leading is greedy from the anchor; it doesn't search for the best path over the whole progression, and never changes string set. A "best path" option could compare all starting voicings.
 - Voice leading needs every chord on the anchor's strings; with several string sets shown it stays on the anchor's.
 - A chord can only be changed by typing its symbol again (double-click). A menu of qualities and roots would be quicker.
-- My presets can't be renamed or reordered (save under a new name, then delete the old one), and stay in the key they were saved in: there's no transposing them, or the progression, to another key.
+- My presets can't be renamed or reordered (save under a new name, then delete the old one), and stay in the key they were saved in: there's no transposing them, or the progression, to another key, except while playing Around the circle. `transposeChords` is there for a Transpose button.
 - Suggestions follow what's typed, not the caret: moving it with ← and → doesn't change the list until the next key typed.
 - Chords that aren't one of the twelve qualities are voiced as the nearest one (Cmaj9 as Cmaj7). Chord tones and All notes show their tensions, but the voicings don't have them.
 - Chord tones: no way yet to show only some of the tones (the 3rds and 7ths, say, the guide tones), or to point at a note and see what it is.
@@ -28,11 +29,15 @@
 - **More voicing types:** close position on the top strings, Drop 2&3, shell voicings (R 3 7, R 7 3), triads and their inversions on each string set, spread triads.
 - **Drop types together:** the way many teachers present them, Drop 2 with the bass on the 4th and 5th strings and Drop 3 with it on the 6th, on one fretboard. Today a view shows one drop type at a time.
 - **Hear it:** a voicing when it's clicked, as the player strums each chord (the plucked string is there already).
-- **Play along, more:** a bass line or comping rhythm instead of one strum per chord, swing feel, and the scale or arpeggio played up and down to practice with.
+- **Play along, more:** a comping rhythm instead of one strum or pad per chord, drums beyond the click, and the scale or arpeggio played up and down to practice with.
 - **Export:** the pinned path as chord diagrams (SVG or PNG) or as tab, to print or paste.
 - **Other tunings:** 7-string, DADGAD, drop D, baritone; the theory takes the tuning as a parameter already except for `TUNING`.
 - Import a chart (iReal Pro link or a text file), and share My presets as a file.
 - Scale degrees as labels relative to the key (for ii–V–I: the chord tones as degrees of C).
+- A scale's notes as degrees instead of tensions, as an option: 2, 4 and 6 for 9, 11 and 13 (a minor pentatonic box is learned as 1 ♭3 4 5 ♭7; over Gm7 the app calls its C the 11).
+- **Circle of fifths, more:** a chord clicked on it added to the progression; the tritone substitute across from a dominant; its keys reachable from the keyboard (the select is, today).
+- **Walking bass, more:** its own volume; a two-feel (half notes) for ballads and the head; enclosures and other approaches; the line on the staff.
+- **Around the circle, other ways round:** up a fifth, by half steps, by whole steps, or a random key each time.
 - A Russian interface.
 
 ## Distribution

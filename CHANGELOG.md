@@ -4,6 +4,11 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+- Circle of fifths under the presets: the key they're in, with its chords by roman numeral, and your progression's chords outlined in their colors, the one playing filled in. Click a key, major or minor, to have the presets in it.
+- Around the circle: while playing, each time round the progression moves down a fifth to the next key, through all twelve. Stop, and it's back in its own key.
+- A walking bass: choose Walking under Bass, in the chords' sound, for a line with a note on every beat that leads into each chord, a new one each time round.
+- With the app behind other windows, the metronome plans its sounds further ahead, on a clock of its own, so they don't stutter.
+
 ## 0.2.3 (2026-11-19)
 
 - While playing in Overlay, the chord playing keeps the middle of each fret, so its notes line up; another chord's note on the same spot steps aside, smaller.

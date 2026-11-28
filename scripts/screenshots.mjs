@@ -1,6 +1,7 @@
 // Renders the README's screenshots, docs/images/screenshot-light.png and screenshot-dark.png, from
 // src/ in headless Edge or Chrome: the ii–V–I in C with a voice-led path pinned in the middle of
-// the neck, on the staff too, and two progressions under My presets. Run from the repo root after a visible UI change:
+// the neck, on the staff too, and the circle of fifths in the sidebar (with two progressions under
+// My presets, below it). Run from the repo root after a visible UI change:
 //   node scripts/screenshots.mjs
 // Needs Node 22+ (or Node 21 with --experimental-websocket). Set BROWSER to the browser's path if
 // it isn't found.

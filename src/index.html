@@ -42,6 +42,23 @@
       <div id="presets" class="presets"></div>
 
       <div class="side-head">
+        <button id="circle-fold" class="fold" aria-expanded="true" aria-controls="circle" title="Show or hide the circle of fifths">
+          <span class="side-title">Circle of fifths</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+      </div>
+      <!-- The circle (renderCircle, circle.js): a key clicked is the presets' key, its chords
+           numbered; the progression's chords outlined in their colors. Under it, Around the circle. -->
+      <div id="circle" class="circle">
+        <svg id="circle-svg" role="img" aria-label="Circle of fifths"></svg>
+        <button id="around" class="chip toggle" aria-pressed="false"
+                title="While playing, each time round the progression moves down a fifth, to the next key: all twelve keys in twelve times round. Stop, and it's back in its own key.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4.5v4h-4"/></svg>
+          Around the circle
+        </button>
+      </div>
+
+      <div class="side-head">
         <span class="side-title">My presets</span>
       </div>
       <!-- The name field while saving (Save), then the progressions saved (renderSaved). -->
@@ -191,13 +208,13 @@
             <label class="sound-row" title="How much room the sound has: none is dry, all the way is a hall">
               <span>Space</span><input id="space" type="range" min="0" max="100" step="1">
             </label>
-            <label class="sound-row" title="The chords against the click">
+            <label class="sound-row" title="The chords and the bass against the click">
               <span>Volume</span><input id="volume" type="range" min="0" max="100" step="1">
             </label>
-            <label class="setting-row switch">
-              <span>Bass <small class="muted">The root an octave lower</small></span>
-              <input id="bass" type="checkbox">
-            </label>
+            <div class="sound-row">
+              <span>Bass</span>
+              <div id="basses" class="sound-list" role="radiogroup" aria-label="Bass"></div>
+            </div>
           </div>
         </div>
         <span id="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></span>

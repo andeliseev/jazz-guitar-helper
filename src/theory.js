@@ -696,3 +696,274 @@ export function presetChords(id, key) {
     return { root: { letter, acc }, quality, role, beats, scale };
   });
 }
+
+// Keys and the circle of fifths
+
+const NATURAL_MINOR = [0, 2, 3, 5, 7, 8, 10];
+
+/** What a minor key is called, from its name in KEYS: C♯ for D♭, G♯ for A♭, the others as they are. */
+function minorName(key) {
+  return MINOR_KEYS[key] || key;
+}
+
+/**
+ * The circle of fifths, C at the top and a fifth higher at each place clockwise. Each place has its
+ * major key, that key's relative minor and the half-diminished chord the two share (the major's
+ * vii, the minor's ii), named as KEYS and presetKey name keys; `key` and `minorKey` are the major
+ * and the minor tonic as KEYS has them (D♭ for C♯ minor).
+ */
+export const CIRCLE = Array.from({ length: 12 }, (_, i) => {
+  const key = KEYS[(i * 7) % 12];
+  const minorKey = KEYS[(i * 7 + 9) % 12];
+  const ii = spell(parseRoot(minorName(minorKey)), 2, 2);
+  return { key, minorKey, major: key, minor: `${minorName(minorKey)}m`, half: `${noteName(ii.letter, ii.acc)}ø` };
+});
+
+/** The place on the circle of a pitch class's major key: C 0, G 1, D 2 … F 11. */
+const circleIndex = (pc) => mod(pc * 7, 12);
+
+/**
+ * Where a chord sits on the circle: major and dominant chords on the outer ring at their root,
+ * minor ones on the middle ring beside their relative major, half-diminished and diminished ones on
+ * the inner ring, at the major key they're the vii of. { ring: 0 outer, 1 middle, 2 inner, index }.
+ */
+export function circlePlace(chord) {
+  const pc = mod(NATURAL[chord.root.letter] + chord.root.acc, 12);
+  if (['m7b5', 'dim7'].includes(chord.quality)) return { ring: 2, index: circleIndex(pc + 1) };
+  if (['m7', 'm6', 'mMaj7'].includes(chord.quality)) return { ring: 1, index: circleIndex(pc + 3) };
+  return { ring: 0, index: circleIndex(pc) };
+}
+
+/**
+ * The seven chords of a key (one of KEYS; with `minor`, its minor) on the circle, with their roman
+ * numerals: three places side by side, the key's and the one on either side. In a major key IV I V
+ * outside, ii vi iii in the middle and viiø inside; in a minor key VI III VII, iv i v and iiø.
+ * [{ ring, index, numeral, tonic }], `tonic` on the key's own chord.
+ */
+export function keyChords(key, minor = false) {
+  const pc = KEYS.indexOf(key);
+  const at = circleIndex(minor ? pc + 3 : pc);
+  const numerals = minor ? [['VI', 'III', 'VII'], ['iv', 'i', 'v'], [null, 'iiø', null]] : [['IV', 'I', 'V'], ['ii', 'vi', 'iii'], [null, 'viiø', null]];
+  const found = [];
+  numerals.forEach((row, ring) =>
+    row.forEach((numeral, k) => {
+      if (numeral) found.push({ ring, index: mod(at + k - 1, 12), numeral, tonic: numeral === 'I' || numeral === 'i' });
+    }),
+  );
+  return found;
+}
+
+/** "G major", "C♯ minor" (for D♭ with `minor`). */
+export function keyName(key, minor = false) {
+  return minor ? `${minorName(key)} minor` : `${key} major`;
+}
+
+/** A key's sharps or flats, "1♯" or "3♭", or "" for C major and A minor. */
+export function keySignature(key, minor = false) {
+  const tonic = parseRoot(minor ? minorName(key) : key);
+  const accs = (minor ? NATURAL_MINOR : MAJOR_SCALE).map((semis, i) => spell(tonic, i + 1, semis).acc);
+  const count = accs.reduce((sum, acc) => sum + Math.abs(acc), 0);
+  return count ? `${count}${accs.some((acc) => acc > 0) ? '♯' : '♭'}` : '';
+}
+
+// Transposing
+
+/** A key (one of KEYS) moved up `semitones`, as KEYS names it. */
+export function transposeKey(key, semitones) {
+  return KEYS[mod(KEYS.indexOf(key) + semitones, 12)];
+}
+
+/** How many sharps and flats spelling a chord takes, its slash bass's too; a double one counts twice. */
+function accidentalCount(chord) {
+  const written = chord.approx && chord.text ? readSymbol(chord.text) : null;
+  const tones = written?.tones || QUALITIES[chord.quality].tones;
+  const notes = tones.reduce((sum, [deg, semis]) => sum + Math.abs(spell(chord.root, deg, semis).acc), 0);
+  return notes + Math.abs(written?.bass?.acc || 0);
+}
+
+/**
+ * A chord moved up `semitones`, its root (and a slash chord's bass) by `letters` letter names, so
+ * the chords of a progression keep their spelling to each other. Null when the root or the bass
+ * would need a double sharp or flat.
+ */
+function moveChord(chord, letters, semitones) {
+  const root = spell(chord.root, letters + 1, semitones);
+  if (Math.abs(root.acc) > 1) return null;
+  const moved = { ...chord, root: { letter: root.letter, acc: root.acc } };
+  const m = chord.text ? SYMBOL.exec(chord.text.trim()) : null;
+  if (!m) return moved;
+  let fits = true;
+  const suffix = m[3].replace(/\/([A-Ga-g])(♯|♭|#|b)?$/, (_, letter, acc) => {
+    const bass = spell({ letter: LETTERS.indexOf(letter.toUpperCase()), acc: accidentalValue(acc) }, letters + 1, semitones);
+    if (Math.abs(bass.acc) > 1) fits = false;
+    return `/${LETTERS[bass.letter]}${accidental(bass.acc)}`;
+  });
+  moved.text = rootName(moved.root) + suffix;
+  return fits ? moved : null;
+}
+
+/**
+ * The chords moved up `semitones` (Dm7 G7 Cmaj7 up 5 is Gm7 C7 Fmaj7), spelled with as few sharps
+ * and flats as they can be, all by the same letter names: A♭m7 D♭7 G♭maj7 up 5 is C♯m7 F♯7 Bmaj7,
+ * not D♭m7 G♭7 C♭maj7. When sharps and flats come out even, flats. A slash chord's bass moves with
+ * it (C/E to F/A); its length, scale and roman numeral stay.
+ */
+export function transposeChords(chords, semitones) {
+  const s = mod(semitones, 12);
+  if (!s) return chords.map((c) => ({ ...c, root: { ...c.root } }));
+  let best = null;
+  for (let letters = 0; letters < 7; letters++) {
+    const moved = chords.map((c) => moveChord(c, letters, s));
+    if (moved.some((c) => !c)) continue;
+    const count = moved.reduce((sum, c) => sum + accidentalCount(c), 0);
+    const sharps = moved.reduce((sum, c) => sum + chordNotes(c).filter((t) => t.acc > 0).length, 0);
+    if (!best || count < best.count || (count === best.count && sharps < best.sharps)) best = { moved, count, sharps };
+  }
+  return best.moved;
+}
+
+/**
+ * A voicing's id (from voicings()) moved `semitones` up the neck, with its chord: the same shape
+ * that many frets higher, or an octave less lower when that doesn't fit in `frets`. The smaller
+ * move when both fit; null when neither does.
+ */
+export function shiftVoicing(id, semitones, frets) {
+  const [drop, set, list] = id.split('.');
+  const at = list.split('-').map(Number);
+  const s = mod(semitones, 12);
+  const by = [s, s - 12]
+    .filter((d) => at.every((f) => f + d >= 0 && f + d <= frets))
+    .sort((a, b) => Math.abs(a) - Math.abs(b))[0];
+  return by == null ? null : `${drop}.${set}.${at.map((f) => f + by).join('-')}`;
+}
+
+// Walking bass
+
+// The notes a walking line uses, as MIDI: an upright bass's E1 to D3. A line with nothing before it
+// starts on the root nearest C♯2, and drifts back toward there as it goes.
+export const BASS_RANGE = [28, 50];
+const BASS_HOME = 37;
+
+/** Numbers from 0 to 1 that come out the same for the same seed (mulberry32). */
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The note of pitch class `pc` in the bass's range nearest to `near`. */
+function bassNear(pc, near) {
+  let best = null;
+  for (let m = BASS_RANGE[0]; m <= BASS_RANGE[1]; m++) {
+    if (mod(m - pc, 12) === 0 && (best == null || Math.abs(m - near) < Math.abs(best - near))) best = m;
+  }
+  return best;
+}
+
+// What a step of the line costs, by its size in semitones: steps and thirds are the walk, a 4th or
+// a 5th now and then, the tritone hardly ever.
+const STEP_COST = [9, 0, 0, 0.4, 0.5, 1, 2.6, 1.3];
+// Ways into the next note: [semitones from it, cost]. A half step either side, a step of the scale,
+// or its 5th above or below.
+const APPROACHES = [[-1, 0], [1, 0.1], [-2, 0.6], [2, 0.6], [7, 1.1], [-5, 1.2]];
+
+/**
+ * One bar (or half a bar) of the line: `length` beats from `start`, leading to `target`, the note
+ * after them. The beats between walk the chord's tones and scale, by a 5th at most, a chord tone on
+ * beat 3; the last leads into `target` (APPROACHES). The cheapest line wins, with a little chance.
+ */
+function walkTo(start, target, length, { tones, scale, random }) {
+  const [low, high] = BASS_RANGE;
+  const inRange = (m) => m >= low && m <= high;
+  const isTone = (m) => tones.includes(mod(m, 12));
+  const step = (a, b) => STEP_COST[Math.abs(a - b)] ?? 99;
+  const ways = APPROACHES.map(([by, cost]) => [target + by, cost]).filter(
+    ([m]) => inRange(m) && (Math.abs(m - target) !== 2 || scale.has(mod(m, 12))),
+  );
+  if (length < 2) return [start];
+  // Notes the line may go to from `m`: the scale's, a 5th away at most, not `m` again.
+  const from = (m) => {
+    const found = [];
+    for (let n = Math.max(low, m - 7); n <= Math.min(high, m + 7); n++) if (n !== m && scale.has(mod(n, 12))) found.push(n);
+    return found;
+  };
+  // Going on the same way costs nothing; turning back, a little.
+  const turn = (a, b, c) => (Math.sign(b - a) !== Math.sign(c - b) ? 0.5 : 0);
+  let best = null;
+  const consider = (notes, cost) => {
+    const total = cost + random() * 2.6;
+    if (!best || total < best.total) best = { notes, total };
+  };
+  for (const [last, wayCost] of ways) {
+    if (length === 2) {
+      if (last !== start && Math.abs(last - start) <= 7) consider([start, last], wayCost + step(start, last));
+      continue;
+    }
+    for (const a of from(start)) {
+      // A note outside the chord on beat 2 comes by step.
+      const passing = isTone(a) ? 0 : Math.abs(a - start) > 2 ? 1.2 : 0.2;
+      if (length === 3) {
+        if (last !== a && Math.abs(last - a) <= 7) consider([start, a, last], wayCost + step(start, a) + step(a, last) + passing + turn(start, a, last));
+        continue;
+      }
+      for (const b of from(a)) {
+        if (!isTone(b) || last === b || Math.abs(last - b) > 7) continue;
+        const cost = wayCost + step(start, a) + step(a, b) + step(b, last) + passing + turn(start, a, b) + turn(a, b, last);
+        consider([start, a, b, last], cost);
+      }
+    }
+  }
+  if (best) return best.notes;
+  // Nowhere to go within a 5th (a target far off at the edge of the range): half steps toward it.
+  const line = [start];
+  while (line.length < length) line.push(line.at(-1) + (target > line.at(-1) ? 1 : -1));
+  return line;
+}
+
+/**
+ * A walking bass line for the progression, a note on every beat, as MIDI numbers. Each chord starts
+ * on its root; the beats after it walk through its chord tones and scale, with a chord tone on beat
+ * 3; and its last beat leads into the next chord's root by a half step, a step of the scale, or the
+ * root's 5th. A chord of two bars or more lands on another of its tones at each new bar (its 5th,
+ * 3rd, or root an octave away). The line moves by a 5th at most and never stays on a note.
+ *
+ * `next` is the chord after the last one (the first again, round and round); `from`, the note the
+ * line before this one led to, where this one starts; `seed` chooses among lines that fit as well,
+ * so each time round can be another. { notes, landing }: `landing` is the next chord's root, where
+ * the last note leads.
+ */
+export function walkingBass(chords, { next = chords[0], from = null, seed = 1 } = {}) {
+  const random = seeded(seed);
+  const notes = [];
+  const rootPc = (chord) => mod(NATURAL[chord.root.letter] + chord.root.acc, 12);
+  let landing = from;
+  chords.forEach((chord, i) => {
+    const after = chords[i + 1] || next;
+    const tones = chordTones(chord).map((t) => t.pc);
+    const scale = new Set([...scaleNotes(chord, chordScale(chord)).map((t) => t.pc), ...tones]);
+    let down = landing != null && mod(landing - tones[0], 12) === 0 ? landing : bassNear(tones[0], landing ?? BASS_HOME);
+    const cells = [];
+    for (let left = chord.beats || DEFAULT_BEATS; left > 0; left -= 4) cells.push(Math.min(4, left));
+    cells.forEach((length, k) => {
+      // Toward the middle of the range, so the line doesn't wander off the top or the bottom.
+      const toward = down + (BASS_HOME - down) * 0.35;
+      let goal;
+      if (k === cells.length - 1) {
+        goal = bassNear(rootPc(after), toward);
+      } else {
+        // A new bar in the same chord: its 5th, 3rd or root, somewhere other than where it is.
+        const choices = [tones[2], tones[1], tones[0]].map((pc) => bassNear(pc, toward)).filter((m) => m !== down);
+        goal = choices[Math.floor(random() * choices.length)] ?? down;
+      }
+      notes.push(...walkTo(down, goal, length, { tones, scale, random }));
+      down = goal;
+    });
+    landing = down;
+  });
+  return { notes, landing };
+}

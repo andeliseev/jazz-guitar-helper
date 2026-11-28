@@ -5,11 +5,13 @@ Jazz Guitar Helper is a [Tauri 2](https://v2.tauri.app/) app, built like Unified
 ```mermaid
 flowchart LR
   subgraph Webview["Webview (src/)"]
-    App["app.js<br/>state, rendering, mouse, keys"]
-    Theory["theory.js<br/>chords, voicings, voice leading"]
-    Board["fretboard.js<br/>SVG fretboards"]
+    App["app.js<br/>state, rendering, mouse, keys, player"]
+    Theory["theory.js<br/>chords, voicings, voice leading, keys, walking bass"]
+    Board["fretboard.js, staff.js, circle.js<br/>SVG fretboards, staff, circle of fifths"]
+    Clock["clock.js<br/>worker: the metronome's clock"]
     App --> Theory
     App --> Board
+    App --> Clock
   end
   subgraph Rust["Rust process (src-tauri/src)"]
     Main["main.rs<br/>window, commands"]
@@ -26,12 +28,14 @@ flowchart LR
 
 | File | Responsibility |
 | --- | --- |
-| `src/index.html` | The sidebar (brand, progression, Add chords and its suggestions, Presets, My presets, Settings), the toolbar, the fretboards' pane, Settings, the toast, the Windows window buttons |
+| `src/index.html` | The sidebar (brand, progression, Add chords and its suggestions, Presets, the circle of fifths, My presets, Settings), the toolbar, the fretboards' pane, the player, Settings, the toast, the Windows window buttons |
 | `src/styles.css` | Theme tokens (light, dark), layout, the fretboard's colors (see [ui.md](ui.md)) |
-| `src/app.js` | One `state` object, rendering, events, saving through Rust or localStorage, the title bar |
-| `src/theory.js` | Pure music theory with no DOM: qualities, spelling, drop voicings, voice leading, chord symbols and all their notes, scales over chords, lengths, ready-made progressions (see [theory.md](theory.md)) |
+| `src/app.js` | One `state` object, rendering, events, saving through Rust or localStorage, the title bar, the player (Web Audio) |
+| `src/theory.js` | Pure music theory with no DOM: qualities, spelling, drop voicings, voice leading, chord symbols and all their notes, scales over chords, lengths, ready-made progressions, keys and the circle of fifths, transposing, walking bass lines (see [theory.md](theory.md)) |
 | `src/fretboard.js` | SVG markup for a board, its notes and voicing shapes, and the fret numbers (see [ui.md](ui.md#fretboard)) |
 | `src/staff.js` | SVG markup for the progression on a staff (see [ui.md](ui.md#staff)) |
+| `src/circle.js` | SVG markup for the circle of fifths (see [ui.md](ui.md#circle-of-fifths)) |
+| `src/clock.js` | A worker whose timer wakes the player's scheduler, which keeps time with the window in the background (see [ui.md](ui.md#playing)) |
 | `src-tauri/src/main.rs` | Creates the window in the saved theme, with the app's own title bar; the commands |
 | `src-tauri/src/settings.rs` | `Store`: reads and writes `settings.json` |
 | `src-tauri/src/update.rs` | `check_update` and `install_update`, and on macOS opening the app again after an update (see [development.md](development.md#updates)) |
@@ -66,7 +70,7 @@ When `window.__TAURI__` is missing (the page in a plain browser), `app.js` saves
 | --- | --- | --- |
 | Appearance and the page's state | `<app data>/settings.json` | `{ "theme": "system", "ui": { ... } }`; missing fields get defaults, an unreadable file gives the defaults |
 
-`ui` is what `app.js` keeps in `state.ui`: the chords (`{ id, root: { letter, acc }, quality, role, text, approx, hidden, beats, scale }`, `scale` only once one is chosen), the progression's name that Save offers (`title`), My presets (`saved`: `{ id, name, chords }`, the chords without `id` and `hidden`, and `nextPresetId`), the key for Presets, voicings or Chord tones (`mode`), the drop type, the chosen string sets per drop type, the inversions, labels, view, each view's height (`heights`, px between strings), voice leading, All notes (`allNotes`), Scales (`scales`), the staff (`staff`, and `staffShows`: chords or scales), the metronome (`bpm`, `countIn`, `follow`), the click (`click`: off or a sound, `clickVolume`, and its rhythm: `groove`, `swing`), the chords' sound (`sound`: off, pluck or a pad, and `space`, `volume`, `bass`), the pins (chord id → voicing id) and the chord voice leading starts from (`anchor`), and the fretboard settings (frets, left-handed, open strings, the fret numbers over and under the boards: `numbersAbove`, `numbersBelow`). `sanitize()` checks each field when it's read, so a file from an older or newer version still opens.
+`ui` is what `app.js` keeps in `state.ui`: the chords (`{ id, root: { letter, acc }, quality, role, text, approx, hidden, beats, scale }`, `scale` only once one is chosen), the progression's name that Save offers (`title`), My presets (`saved`: `{ id, name, chords }`, the chords without `id` and `hidden`, and `nextPresetId`), the key for Presets (`key`, and `minor` when the circle of fifths shows its minor) and whether the circle is open (`circle`), voicings or Chord tones (`mode`), the drop type, the chosen string sets per drop type, the inversions, labels, view, each view's height (`heights`, px between strings), voice leading, All notes (`allNotes`), Scales (`scales`), the staff (`staff`, and `staffShows`: chords or scales), the metronome (`bpm`, `countIn`, `follow`, `aroundCircle`), the click (`click`: off or a sound, `clickVolume`, and its rhythm: `groove`, `swing`), the chords' sound (`sound`: off, pluck or a pad, and `space`, `volume`, and `bass`: off, root or walking, once true or false), the pins (chord id → voicing id) and the chord voice leading starts from (`anchor`), and the fretboard settings (frets, left-handed, open strings, the fret numbers over and under the boards: `numbersAbove`, `numbersBelow`). `sanitize()` checks each field when it's read, so a file from an older or newer version still opens.
 
 The page saves 300 ms after the last change. The file is written to `settings.json.tmp` and then renamed, so a crash can't leave half a file.
 
@@ -78,5 +82,7 @@ The page saves 300 ms after the last change. The file is written to `settings.js
 - **`theory.js` is pure.** No DOM, no state: functions from chords to voicings. Node runs its tests directly, with no build step or test framework (`node:test`).
 - **No frontend framework, no bundler**, as in Unified Mail. `src/` is served as is (`frontendDist`), as ES modules.
 - **SVG, drawn as markup.** A board is one `innerHTML` assignment; hovering and pinning only toggle classes (`restyle`), so the mouse never redraws anything.
+- **Sound made, not shipped.** The player's click, pads, plucked strings and bass are oscillators, noise and a Karplus–Strong string made in Web Audio as they play: no samples to download or bundle.
+- **The metronome's clock is a worker.** Web views slow down a page's timers when it's out of the way, and a scheduler woken late plays late; a worker's timer keeps going (`clock.js`), and the scheduler looks further ahead while the window doesn't have the focus.
 - **Small binary.** Besides Tauri, only `serde`, `open` and the updater, the updater with the OS's own TLS rather than its default rustls; the release profile is tuned for size (see [development.md](development.md#size-budget)).
 - **Errors are `String`s**, written for people, as in Unified Mail.

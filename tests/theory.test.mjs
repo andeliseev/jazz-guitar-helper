@@ -2,8 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BASS_RANGE,
+  CIRCLE,
   DROPS,
+  KEYS,
   MAX_SPAN,
+  PRESETS,
   QUALITIES,
   TUNING,
   chordName,
@@ -11,8 +15,12 @@ import {
   chordScale,
   chordSymbol,
   chordTones,
+  circlePlace,
   defaultScale,
   fretText,
+  keyChords,
+  keyName,
+  keySignature,
   lengthName,
   scaleChoices,
   scaleName,
@@ -24,9 +32,13 @@ import {
   parseChord,
   parseChords,
   presetChords,
+  shiftVoicing,
   suggestChords,
+  transposeChords,
+  transposeKey,
   voiceLead,
   voicings,
+  walkingBass,
 } from '../src/theory.js';
 
 function chord(text) {
@@ -355,4 +367,133 @@ test('builds progressions in any key', () => {
   assert.equal(names('I-vi-ii-V', 'F'), 'Fmaj7 Dm7 Gm7 C7');
   assert.equal(names('iii-VI-ii-V', 'E♭'), 'Gm7 C7 Fm7 B♭7');
   assert.deepEqual(presetChords('ii-V-I', 'C').map((c) => c.role), ['ii', 'V', 'I']);
+});
+
+test('lays out the circle of fifths', () => {
+  assert.equal(CIRCLE.map((p) => p.major).join(' '), 'C G D A E B F♯ D♭ A♭ E♭ B♭ F');
+  assert.equal(CIRCLE.map((p) => p.minor).join(' '), 'Am Em Bm F♯m C♯m G♯m E♭m B♭m Fm Cm Gm Dm');
+  assert.equal(CIRCLE.map((p) => p.half).join(' '), 'Bø F♯ø C♯ø G♯ø D♯ø A♯ø Fø Cø Gø Dø Aø Eø');
+  // A minor's tonic as KEYS names it, for the presets: C♯ minor is D♭.
+  assert.deepEqual([CIRCLE[4].minorKey, CIRCLE[6].minorKey], ['D♭', 'E♭']);
+});
+
+test('places chords on the circle', () => {
+  const place = (text) => {
+    const p = circlePlace(chord(text));
+    return `${p.ring} ${p.index}`;
+  };
+  // Major and dominant chords at their root, outside.
+  assert.equal(place('Cmaj7'), '0 0');
+  assert.equal(place('G7'), '0 1');
+  assert.equal(place('Ab7'), '0 8');
+  assert.equal(place('C7alt'), '0 0');
+  // Minor ones beside their relative major: Dm7 at F, C♯m7 at E.
+  assert.equal(place('Dm7'), '1 11');
+  assert.equal(place('C#m7'), '1 4');
+  assert.equal(place('Cm9'), '1 9');
+  // Half-diminished ones at the key they're the vii of: Bø in C, F♯ø in G.
+  assert.equal(place('Bm7b5'), '2 0');
+  assert.equal(place('F#ø'), '2 1');
+});
+
+test('names keys, their signatures and their chords', () => {
+  assert.equal(keyName('G'), 'G major');
+  assert.equal(keyName('D♭', true), 'C♯ minor');
+  assert.deepEqual(['C', 'G', 'F', 'D♭', 'F♯', 'B'].map((k) => keySignature(k)), ['', '1♯', '1♭', '5♭', '6♯', '5♯']);
+  assert.deepEqual(['A', 'C', 'E♭', 'D♭', 'A♭'].map((k) => keySignature(k, true)), ['', '3♭', '6♭', '4♯', '5♯']);
+  const chords = (key, minor) =>
+    keyChords(key, minor)
+      .map((c) => `${[CIRCLE[c.index].major, CIRCLE[c.index].minor, CIRCLE[c.index].half][c.ring]} ${c.numeral}${c.tonic ? '*' : ''}`)
+      .join(', ');
+  assert.equal(chords('C'), 'F IV, C I*, G V, Dm ii, Am vi, Em iii, Bø viiø');
+  assert.equal(chords('G'), 'C IV, G I*, D V, Am ii, Em vi, Bm iii, F♯ø viiø');
+  assert.equal(chords('A', true), 'F VI, C III, G VII, Dm iv, Am i*, Em v, Bø iiø');
+});
+
+test('transposes progressions, keeping their spelling together', () => {
+  const symbols = (chords) => chords.map(chordSymbol).join(' ');
+  const iiVI = parseChords('Dm7 G7 Cmaj7').chords;
+  assert.equal(symbols(transposeChords(iiVI, 5)), 'Gm7 C7 Fmaj7');
+  assert.equal(symbols(transposeChords(iiVI, 0)), 'Dm7 G7 Cmaj7');
+  // Around the circle, a fifth down each time: every key once, with as few sharps or flats as can be.
+  let chords = iiVI;
+  const keys = [];
+  for (let k = 0; k < 12; k++) {
+    chords = transposeChords(chords, 5);
+    keys.push(chordSymbol(chords[2]));
+  }
+  assert.equal(keys.join(' '), 'Fmaj7 B♭maj7 E♭maj7 A♭maj7 D♭maj7 G♭maj7 Bmaj7 Emaj7 Amaj7 Dmaj7 Gmaj7 Cmaj7');
+  assert.equal(symbols(transposeChords(parseChords('Abm7 Db7 Gbmaj7').chords, 5)), 'C♯m7 F♯7 Bmaj7');
+  // A slash chord's bass moves along, and so does a chord voiced as the nearest one.
+  const [slash, altered] = transposeChords(parseChords('C/E G7#5b9').chords, 5);
+  assert.equal(chordSymbol(slash), 'F/A');
+  assert.equal(chordNotes(slash).map((t) => t.name).join(' '), 'F A C');
+  assert.equal(chordSymbol(altered), 'C7♯5♭9');
+  assert.equal(chordNotes(altered).map((t) => t.name).join(' '), 'C E G♯ B♭ D♭');
+  // Lengths, scales and roman numerals stay.
+  const moved = transposeChords(presetChords('ii-V-I', 'C'), 5);
+  assert.deepEqual(
+    moved.map((c) => [chordName(c), c.role, c.beats, c.scale]),
+    [['Gm7', 'ii', 4, 'dorian'], ['C7', 'V', 4, 'mixolydian'], ['Fmaj7', 'I', 8, 'ionian']],
+  );
+  assert.deepEqual(['C', 'F♯', 'B♭', 'B'].map((k) => transposeKey(k, 5)), ['F', 'B', 'E♭', 'E']);
+});
+
+test('moves a pinned voicing with its chord', () => {
+  const dm7 = voicings(chord('Dm7'), 'drop2', '4321').find((v) => fretText(v) === 'x x 0 2 1 1');
+  const id = shiftVoicing(dm7.id, 5, 15);
+  const gm7 = voicings(transposeChords([chord('Dm7')], 5)[0], 'drop2', '4321');
+  assert.equal(fretText(gm7.find((v) => v.id === id)), 'x x 5 7 6 6');
+  // Past the last fret it goes the other way, an octave less; with room both ways, the nearer.
+  assert.equal(shiftVoicing('drop2.4321.10-12-11-11', 5, 15), 'drop2.4321.3-5-4-4');
+  assert.equal(shiftVoicing('drop2.4321.10-12-11-11', 5, 17), 'drop2.4321.15-17-16-16');
+  assert.equal(shiftVoicing('drop3.6432.0-12-13-13', 5, 15), null);
+});
+
+test('walks a bass line through the changes', () => {
+  const pc = (m) => ((m % 12) + 12) % 12;
+  const root = (c) => chordTones(c)[0].pc;
+  const check = (chords, line, next = chords[0]) => {
+    const { notes, landing } = line;
+    assert.equal(notes.length, chords.reduce((sum, c) => sum + c.beats, 0));
+    assert.ok(notes.every((m) => m >= BASS_RANGE[0] && m <= BASS_RANGE[1]));
+    // Never the same note twice in a row, never more than a 5th at a time.
+    const all = [...notes, landing];
+    for (let i = 1; i < all.length; i++) assert.ok([1, 2, 3, 4, 5, 6, 7].includes(Math.abs(all[i] - all[i - 1])));
+    let at = 0;
+    chords.forEach((c, i) => {
+      const tones = chordTones(c).map((t) => t.pc);
+      assert.equal(pc(notes[at]), root(c));
+      for (let bar = at; bar < at + c.beats; bar += 4) {
+        // A new bar in the same chord starts on one of its tones; beat 3 is one too.
+        if (bar > at) assert.ok(tones.includes(pc(notes[bar])));
+        if (c.beats >= 4) assert.ok(tones.includes(pc(notes[bar + 2])));
+      }
+      // Its last beat leads into the next root: a half step, a whole step or a 5th away.
+      const into = i + 1 < chords.length ? notes[at + c.beats] : landing;
+      assert.ok([1, 2, 5, 7].includes(Math.abs(into - notes[at + c.beats - 1])));
+      at += c.beats;
+    });
+    assert.equal(pc(landing), root(next));
+  };
+  for (const preset of PRESETS) {
+    for (const key of KEYS) {
+      const chords = presetChords(preset.id, key);
+      for (let seed = 1; seed <= 20; seed++) check(chords, walkingBass(chords, { seed }));
+    }
+  }
+  // Half-bar chords: the root, then the way into the next.
+  const short = parseChords('Cmaj7 A7 Dm7 G7').chords.map((c) => ({ ...c, beats: 2 }));
+  check(short, walkingBass(short, { seed: 5 }));
+  // Four bars of one chord, then one more, then the chord after the last.
+  const long = parseChords('Fm7 Bb7').chords.map((c, i) => ({ ...c, beats: i ? 4 : 16 }));
+  const next = chord('Ebmaj7');
+  check(long, walkingBass(long, { next, seed: 9 }), next);
+  // The same seed, the same line; other seeds, other lines.
+  const ii = presetChords('ii-V-I', 'C');
+  assert.deepEqual(walkingBass(ii, { seed: 3 }), walkingBass(ii, { seed: 3 }));
+  assert.ok(new Set([...Array(20)].map((_, s) => walkingBass(ii, { seed: s + 1 }).notes.join())).size > 10);
+  // Round and round: the next time starts where the last one led.
+  const first = walkingBass(ii, { seed: 1 });
+  assert.equal(walkingBass(ii, { seed: 2, from: first.landing }).notes[0], first.landing);
 });

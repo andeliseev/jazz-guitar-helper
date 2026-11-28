@@ -358,6 +358,33 @@ select { padding: 3px 6px; cursor: pointer; }
 .preset .append:hover { color: var(--text); background: var(--border); background: color-mix(in srgb, var(--text) 9%, transparent); }
 .preset .append svg { width: 13px; height: 13px; }
 
+/* The circle of fifths (renderCircle, circle.js), folded away from its heading. The presets' key is
+   tinted in the accent, its own chord more; the progression's chords are outlined in their colors,
+   the one playing filled with its color. */
+.fold { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; color: var(--muted); }
+.fold:hover { background: none; }
+.fold:hover .side-title { color: var(--text); }
+.fold svg { width: 13px; height: 13px; transition: transform 0.15s; }
+.fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.circle { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 2px 0 4px 4px; }
+#circle-svg { display: block; width: 100%; max-width: 260px; height: auto; }
+.circle .seg { fill: var(--bg); stroke: var(--border); stroke-width: 1; }
+.circle .pick { cursor: pointer; }
+.circle .pick:hover .seg { fill: var(--hover); }
+.circle .in-key .seg { fill: var(--selected); }
+.circle .tonic .seg, .circle .pick.in-key:hover .seg { fill: color-mix(in srgb, var(--accent) 22%, var(--selected)); }
+.circle .playing .seg, .circle .pick.playing:hover .seg { fill: color-mix(in srgb, var(--chord) 34%, var(--bg)); }
+.circle text { text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.circle .name { fill: var(--text); }
+.circle .ring-0 .name { font-weight: 600; }
+.circle .ring-2 .name { fill: var(--muted); }
+.circle .in-key .name, .circle .numeral { fill: var(--accent); }
+.circle .numeral { font-size: 10px; }
+.circle .playing .name { fill: var(--text); font-weight: 700; }
+.circle .mark { fill: none; stroke: var(--chord); stroke-width: 2.2; pointer-events: none; }
+.circle .center-key { fill: var(--text); font-size: 13px; font-weight: 700; }
+.circle .center-sig { fill: var(--muted); font-size: 11px; }
+
 /* My presets (renderSaved): a click loads one, as a preset does. */
 #saved { display: flex; flex-direction: column; gap: 1px; }
 #saved:empty::after { content: "Save a progression to keep it here."; padding: 2px 9px 4px; color: var(--muted); font-size: 12.5px; }
@@ -581,7 +608,6 @@ select { padding: 3px 6px; cursor: pointer; }
 .sound-row[hidden] { display: none; }
 .sound-row output { width: 32px; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
 .sound-row input { flex: 1; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.sound-card .setting-row { padding: 2px 0 4px; font-size: 13px; }
 /* As wide when it says nothing as when it names a chord, so the bar doesn't move as it plays. */
 #play-status { min-width: 150px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 #staff-toggle { margin-left: auto; }

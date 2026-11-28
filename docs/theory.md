@@ -149,3 +149,29 @@ A chord lasts `beats` of 4/4, one of `LENGTHS`: 2, 4, 8, 12 or 16, half a bar to
 | iii–VI–ii–V | iii m7, VI 7, ii m7, V 7 | Em7 A7 Dm7 G7 | 1 1 1 1 | Phrygian, Phrygian dominant, Dorian, Mixolydian |
 
 The keys are named as in jazz charts (D♭, E♭, F♯, A♭, B♭). A minor progression in D♭ or A♭ goes to C♯ or G♯ minor, the names those keys have (`presetKey`).
+
+## Keys and the circle of fifths
+
+`CIRCLE` is the circle's twelve places, C at the top and a fifth higher at each place clockwise. Each has its major key, named as `KEYS` names it (F♯, D♭); that key's relative minor, named as minor keys are (C♯, G♯ and E♭ minor); and the half-diminished chord the two share, the major's vii and the minor's ii, spelled from the minor (F♯ø where G and E minor are, Fø where F♯ and E♭ minor are). `key` and `minorKey` give the major and minor tonic as `KEYS` has them (D♭ for C♯ minor), for the presets.
+
+`circlePlace(chord)` puts a chord on it: a major or dominant chord (any quality with a major 3rd, and sus4) on the outer ring at its root; a minor one on the middle ring beside its relative major (Dm7 at F); a half-diminished or diminished one on the inner ring, at the major key it's the vii of (Bø at C).
+
+`keyChords(key, minor)` gives a key's seven chords with their roman numerals, which on the circle are three places side by side, the key's own and the one on either side: in a major key IV I V outside, ii vi iii in the middle and viiø inside; in a minor key VI III VII, iv i v and iiø. `keySignature(key, minor)` counts the sharps or flats of the key's scale (natural minor for a minor key), spelled from its tonic, so E♭ minor has 6♭; `keyName` says "G major" or "C♯ minor".
+
+## Transposing
+
+`transposeChords(chords, semitones)` moves a progression up. Every root, and a slash chord's bass in what was typed, moves by the same number of letter names, so the chords keep their spelling to each other. Of the seven ways to count the letters, it takes the one with the fewest sharps and flats over all the chords' notes (a double one counting twice), flats when it's even, and never one that puts a double sharp or flat on a root or bass. A ii–V–I in C taken around the circle, up a fourth each time, goes F, B♭, E♭, A♭, D♭, G♭ (A♭m7 D♭7 G♭maj7 ties with G♯m7 C♯7 F♯maj7, and flats win), B (C♯m7 F♯7 Bmaj7, not D♭m7 G♭7 C♭maj7), E, A, D, G and back to C. Lengths, scales and roman numerals stay; a chord voiced as the nearest one keeps what was typed, moved (G7♯5♭9 up a fourth is C7♯5♭9, C E G♯ B♭ D♭).
+
+`transposeKey(key, semitones)` moves a key from `KEYS`. `shiftVoicing(id, semitones, frets)` moves a pinned voicing with its chord: the same shape that many frets higher, or, when that goes past the last fret, an octave less lower; the smaller move when both fit, none when neither does.
+
+## Walking bass
+
+`walkingBass(chords, { next, from, seed })` makes a bass line with a note on every beat, as MIDI numbers in an upright bass's range (`BASS_RANGE`, E1 to D3):
+
+- **Each chord starts on its root**, the one nearest to where the line is (with nothing before it, near C♯2).
+- **Its last beat leads into the next chord's root:** a half step below or above it, a step of the chord's scale below or above, or the root's 5th (a 5th above it or a 4th below).
+- **The beats between walk** through the chord's scale (`chordScale`): beat 3 is a chord tone, and a note outside the chord on beat 2 comes by step.
+- **A chord of two bars or more** starts each new bar on one of its tones, its 5th, 3rd or root, somewhere other than where the line is, and walks to it the same way.
+- The line moves a 5th at most at a time, never stays on a note, and drifts back toward the middle of the range at each chord, so it doesn't wander off the top or the bottom.
+
+Many lines fit those rules. Each one costs something: steps cost nothing, a 3rd a little, a 4th or a 5th more, a tritone most; turning back costs a little, a note outside the chord on beat 2 reached by a leap more, and a way into the next root more than a half step below it. A random amount from a seeded generator is added to each, and the cheapest wins, so the same seed gives the same line and another seed most often another. `next` is the chord after the last one (the first again, round and round), and `from` the note the last line led to, where this one starts; it returns the notes and that `landing`, the next chord's root it leads to.

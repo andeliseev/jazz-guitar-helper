@@ -2,6 +2,7 @@
 // Music theory is in theory.js, drawing the fretboards in fretboard.js. docs/ui.md describes it.
 
 import {
+  CIRCLE,
   DEFAULT_BEATS,
   DROPS,
   KEYS,
@@ -14,8 +15,11 @@ import {
   chordScale,
   chordSymbol,
   chordTones,
+  circlePlace,
   fretText,
   inversionName,
+  keyChords,
+  keyName,
   lengthName,
   notesOnNeck,
   parseChord,
@@ -26,17 +30,23 @@ import {
   scaleName,
   scaleNotes,
   scaleOnNeck,
+  shiftVoicing,
   staffStep,
   suggestChords,
+  transposeChords,
+  transposeKey,
   voiceLead,
   voicings,
+  walkingBass,
 } from './theory.js';
+import { circleMarkup } from './circle.js';
 import { boardHeight, boardMarkup, geometry, notesMarkup } from './fretboard.js';
 import { staffMarkup } from './staff.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 // Chord colors .c0 to .c7 in styles.css, by the chord's place in the progression.
 const COLORS = 8;
+const COLOR_CLASSES = Array.from({ length: COLORS }, (_, i) => `c${i}`);
 const FRET_CHOICES = [12, 15, 17, 20, 22, 24];
 // Pixels between strings, which is how tall the boards are. Each view keeps its own, set with
 // Height in the toolbar: a board per chord is shorter than the one board for all of them.
@@ -46,6 +56,8 @@ const BPM_RANGE = [40, 240];
 // A row of fret numbers over or under the boards: none, the frets with inlays, or every fret.
 const NUMBER_ROWS = ['off', 'inlays', 'all'];
 const MAX_DOT_RADIUS = 14;
+// The circle of fifths is as wide as the sidebar, up to this, in px.
+const CIRCLE_MAX = 260;
 const SAVE_DELAY_MS = 300;
 const TOAST_MS = 6000;
 // A press on a chord's row that moves further than this, in px, drags the row.
@@ -132,7 +144,11 @@ function defaultUi() {
     // My presets: { id, name, chords } with the chords as the progression keeps them, minus ids.
     saved: [],
     nextPresetId: 1,
+    // The presets' key, and whether the circle of fifths shows it as a minor key (a minor preset
+    // loaded, or a minor key clicked); the circle shows under the presets unless folded (`circle`).
     key: 'C',
+    minor: false,
+    circle: true,
     // What the boards show: `voicings` of the drop type, or every note of each chord (`tones`).
     mode: 'tones',
     drop: 'drop2',
@@ -150,10 +166,12 @@ function defaultUi() {
     staff: false,
     staffShows: 'chords',
     // The metronome bar, which plays round and round: beats per minute, a bar of clicks first, and
-    // while playing only that chord's board and the next one's (Follow).
+    // while playing only that chord's board and the next one's (Follow). Around the circle (under
+    // the circle of fifths), each time round is a fifth lower, in the next key.
     bpm: 100,
     countIn: true,
     follow: false,
+    aroundCircle: false,
     // The click's sound (CLICKS) and how loud it is, 0–100.
     click: 'tick',
     clickVolume: 70,
@@ -162,12 +180,12 @@ function defaultUi() {
     groove: 'every',
     swing: 67,
     // The chords' sound while playing (SOUNDS): off, plucked, or a pad held for a bar at a time;
-    // how much reverb (`space`) and how loud (`volume`), 0–100; and the root an octave lower
-    // (`bass`).
+    // how much reverb (`space`) and how loud (`volume`), 0–100; and the bass (BASSES): none, the
+    // root an octave lower with each chord, or a walking line, a note a beat.
     sound: 'ambient',
     space: 50,
     volume: 70,
-    bass: true,
+    bass: 'root',
     // The pinned voicing of each chord (chord id → voicing id), and the chord last clicked,
     // which voice leading starts from; `autoAnchor` when the app chose it (startPath).
     pins: {},
@@ -205,6 +223,8 @@ function sanitize(saved) {
   }
   ui.nextPresetId = Math.max(Number.isInteger(saved.nextPresetId) ? saved.nextPresetId : 1, ...ui.saved.map((p) => p.id + 1), 1);
   if (KEYS.includes(saved.key)) ui.key = saved.key;
+  ui.minor = !!saved.minor;
+  ui.circle = saved.circle !== false;
   if (['tones', 'voicings'].includes(saved.mode)) ui.mode = saved.mode;
   if (DROPS[saved.drop]) ui.drop = saved.drop;
   for (const drop of Object.keys(DROPS)) {
@@ -228,7 +248,10 @@ function sanitize(saved) {
   ui.staff = !!saved.staff;
   if (saved.staffShows === 'scales') ui.staffShows = 'scales';
   if (Number.isInteger(saved.bpm) && saved.bpm >= BPM_RANGE[0] && saved.bpm <= BPM_RANGE[1]) ui.bpm = saved.bpm;
-  for (const key of ['countIn', 'follow', 'bass']) if (typeof saved[key] === 'boolean') ui[key] = saved[key];
+  for (const key of ['countIn', 'follow', 'aroundCircle']) if (typeof saved[key] === 'boolean') ui[key] = saved[key];
+  // `bass` was on or off before the walking line: on was the root.
+  if (BASSES[saved.bass]) ui.bass = saved.bass;
+  else if (saved.bass === false) ui.bass = 'off';
   // `click` was on or off before it had sounds: on was the tick.
   if (CLICKS[saved.click]) ui.click = saved.click;
   if (GROOVES[saved.groove]) ui.groove = saved.groove;
@@ -383,7 +406,43 @@ function renderSidebar() {
     item.querySelector('.append').title = `Add ${title} to the end`;
     item.querySelector('.append').setAttribute('aria-label', `Add ${title} to the end`);
   }
+  renderCircle();
   renderSaved();
+}
+
+/**
+ * The circle of fifths (circle.js), as wide as the sidebar: the presets' key with its chords
+ * numbered, the progression's chords outlined in their colors, the one playing filled.
+ */
+function renderCircle() {
+  const { ui } = state;
+  const box = $('#circle');
+  box.hidden = !ui.circle;
+  $('#circle-fold').setAttribute('aria-expanded', String(ui.circle));
+  $('#around').setAttribute('aria-pressed', String(ui.aroundCircle));
+  if (!ui.circle) return;
+  const svg = $('#circle-svg');
+  const size = Math.min(CIRCLE_MAX, Math.floor(svg.getBoundingClientRect().width));
+  const marks = [];
+  const seen = new Set();
+  ui.chords.forEach((chord, i) => {
+    const place = circlePlace(chord);
+    const at = `${place.ring} ${place.index}`;
+    if (seen.has(at)) return;
+    seen.add(at);
+    marks.push({ ...place, cls: `c${i % COLORS}` });
+  });
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('width', size);
+  svg.setAttribute('height', size);
+  svg.innerHTML = circleMarkup(size, { key: ui.key, minor: ui.minor, keys: keyChords(ui.key, ui.minor), marks, playing: circlePlaying() });
+}
+
+/** The place on the circle of the chord playing, with its color, or null. */
+function circlePlaying() {
+  const shown = player.playing ? player.shown : null;
+  const chord = shown && shown.index >= 0 ? state.ui.chords[shown.index] : null;
+  return chord ? { ...circlePlace(chord), cls: `c${shown.index % COLORS}` } : null;
 }
 
 /** My presets: a row per saved progression, its name and chords, with + and Delete under the mouse. */
@@ -893,10 +952,18 @@ function renderStaff() {
 // and round, and the chord playing stands out everywhere. Web Audio, scheduled a little ahead of
 // time so the beats stay even; the screen follows with timers.
 
-const LOOKAHEAD_S = 0.12;
+// How far ahead the beats are scheduled, in seconds: a moment while the window is in front, longer
+// while it's behind another or minimized, where its timers can wake up late. A beat whose time went
+// by more than LATE_S ago, while the page was busy, is skipped rather than played late.
+const LOOKAHEAD_S = 0.2;
+const AWAY_LOOKAHEAD_S = 1.5;
+const LATE_S = 0.05;
+// The scheduler runs this often, from a worker's timer (clock.js).
 const SCHEDULE_MS = 25;
 const STRUM_S = 0.028;
 const REVERB_S = 3;
+// Around the circle: each time round, the progression moves up a fourth, a fifth lower.
+const AROUND_STEP = 5;
 
 // The chords' sounds. A pad holds the chord for its length: oscillators per note ([wave, frequency
 // ratio, detune in cents, level]) through a low-pass filter, fading in over `attack` and out over
@@ -930,9 +997,43 @@ const SOUNDS = {
   organ: { name: 'Organ', attack: 0.04, release: 0.25, cutoff: 7000, q: 0.3, level: 0.085, oscillators: [['sine', 1, 0, 1], ['sine', 2, 0, 0.5], ['sine', 3, 0, 0.22]] },
 };
 
-// `mix`: the chords' sound goes through it, dry and through a reverb, to a compressor; the click
-// goes straight to the compressor. `voices`: pads still sounding, to fade them when stopping.
-const player = { ctx: null, mix: null, buffers: new Map(), noise: null, voices: [], playing: false, timer: 0, next: 0, beat: 0, shown: null };
+// The bass while playing: none, the root an octave under each chord, or a walking line (walkingBass
+// in theory.js), a plucked note on every beat.
+const BASSES = {
+  off: { name: 'Off' },
+  root: { name: 'Root', title: 'The root an octave lower, with each chord' },
+  walking: { name: 'Walking', title: 'A walking bass line: a note on every beat, leading into each chord' },
+};
+// The walking bass's loudness at the pluck, before the chords' volume.
+const BASS_LEVEL = 0.5;
+
+// `mix`: the chords' sound and the bass go through it, dry and through a reverb, to a compressor;
+// the click goes straight to the compressor. `voices`: notes still sounding, to fade when stopping.
+// `clock`: the worker that wakes the scheduler (clock.js), null where there's none.
+// Each time round is a `pass`. Around the circle, `shift` is how far up the progression has moved
+// from its own key, `home` what it was before (the chords, pins and key) and `moved` how it was
+// left after the last move, to tell whether it was changed since. `line` is this time round's
+// walking bass, `from` the note the last one led to, `seed` makes each Play's lines different.
+const player = {
+  ctx: null,
+  mix: null,
+  clock: undefined,
+  buffers: new Map(),
+  noise: null,
+  voices: [],
+  playing: false,
+  timer: 0,
+  next: 0,
+  beat: 0,
+  shown: null,
+  passes: 0,
+  shift: 0,
+  home: null,
+  moved: '',
+  line: null,
+  from: null,
+  seed: 1,
+};
 
 // The click's sounds: Tick (a short triangle), Wood (a woodblock: two sines and a knock of noise),
 // Hi-hat (noise above 7 kHz), Beep (a sine), Ride (a cymbal: metallic partials, ringing). A
@@ -1000,50 +1101,194 @@ function startPlaying() {
   player.beat = state.ui.countIn ? -4 : 0;
   player.next = clock() + 0.1;
   player.shown = null;
+  player.passes = 0;
+  player.line = null;
+  player.from = null;
+  player.seed = Math.floor(Math.random() * 1e6);
   renderPlayer();
   if (state.ui.follow) renderBoards();
+  startClock();
   schedule();
 }
 
 function stopPlaying() {
   const followed = following();
   player.playing = false;
-  clearTimeout(player.timer);
+  stopClock();
   fadeVoices();
   player.shown = null;
   renderPlayer();
-  // Every board again, as tall as the slider says, and Overlay's chords side by side again.
-  if (followed || state.ui.view === 'overlay') renderBoards();
+  // Around the circle, back in the progression's own key, which draws it all again; otherwise every
+  // board again, as tall as the slider says, and Overlay's chords side by side again.
+  if (player.shift) goHome();
+  else if (followed || state.ui.view === 'overlay') renderBoards();
   markPlaying();
 }
 
 /**
+ * Wakes the scheduler every SCHEDULE_MS: a worker's timer (clock.js), which keeps time while the
+ * window is behind others, where the page's own timers are slowed down; or, where a worker can't
+ * start, the page's own (schedule sets it).
+ */
+function startClock() {
+  if (player.clock === undefined) {
+    try {
+      player.clock = new Worker('clock.js');
+      player.clock.onmessage = () => {
+        if (player.playing) schedule();
+      };
+      player.clock.onerror = () => {
+        player.clock = null;
+        if (player.playing) schedule();
+      };
+    } catch {
+      player.clock = null;
+    }
+  }
+  player.clock?.postMessage(SCHEDULE_MS);
+}
+
+function stopClock() {
+  player.clock?.postMessage(0);
+  clearTimeout(player.timer);
+}
+
+/**
  * Schedules the beats due in the next moment: their click, the chord's sound as it starts and again
- * at each bar it lasts into (a pad holds it to the bar's end), and the screen. Round and round.
+ * at each bar it lasts into (a pad holds it to the bar's end), the walking bass, and the screen.
+ * Round and round, each time round starting a pass (startPass).
  */
 function schedule() {
-  const spans = timeline();
-  const total = spans.reduce((sum, s) => sum + s.beats, 0);
+  clearTimeout(player.timer);
+  if (!player.playing) return;
+  let spans = timeline();
+  let total = spans.reduce((sum, s) => sum + s.beats, 0);
   if (!total) return stopPlaying();
-  while (player.next < clock() + LOOKAHEAD_S) {
+  const now = clock();
+  // Behind another window or minimized, further ahead: its timers may wake up late.
+  const ahead = document.hidden || !document.hasFocus() ? AWAY_LOOKAHEAD_S : LOOKAHEAD_S;
+  // Sound reaches the speakers this long after its time; the screen waits for it.
+  const latency = player.ctx ? Math.min(0.3, (player.ctx.baseLatency || 0) + (player.ctx.outputLatency || 0)) : 0;
+  // Far behind (the computer slept, say): carry on from now.
+  if (player.next < now - 1) player.next = now + 0.05;
+  while (player.next < now + ahead) {
     // The progression may have changed while playing.
     if (player.beat >= total) player.beat = 0;
+    if (player.beat === 0) {
+      startPass();
+      spans = timeline();
+      total = spans.reduce((sum, s) => sum + s.beats, 0);
+      if (!total) return stopPlaying();
+    }
     const beat = player.beat;
     const time = player.next;
+    const beatS = 60 / state.ui.bpm;
     const span = beat >= 0 ? spans.find((s) => beat < s.start + s.beats) : null;
-    if (player.ctx) {
-      clickBeat(beat, time, 60 / state.ui.bpm);
-      if (span && (beat === span.start || mod(beat, 4) === 0)) {
-        const until = Math.min(span.start + span.beats, (Math.floor(beat / 4) + 1) * 4);
-        chordSound(span.chord, time, ((until - beat) * 60) / state.ui.bpm);
+    // A beat whose time went by while the page was busy is skipped, not played late with the next.
+    if (time > now - LATE_S) {
+      if (player.ctx) {
+        clickBeat(beat, time, beatS);
+        if (span && (beat === span.start || mod(beat, 4) === 0)) {
+          const until = Math.min(span.start + span.beats, (Math.floor(beat / 4) + 1) * 4);
+          chordSound(span.chord, time, (until - beat) * beatS);
+        }
+        if (span && state.ui.bass === 'walking') bassSound(bassLine(spans)[beat], time, beatS);
       }
+      setTimeout(() => showBeat(beat, span), Math.max(0, (time + latency - clock()) * 1000));
     }
-    setTimeout(() => showBeat(beat, span), Math.max(0, (time - clock()) * 1000));
-    player.next += 60 / state.ui.bpm;
+    player.next += beatS;
     player.beat = (player.beat + 1) % total;
   }
   player.voices = player.voices.filter((v) => v.stop > clock());
-  player.timer = setTimeout(schedule, SCHEDULE_MS);
+  if (!player.clock) player.timer = setTimeout(schedule, SCHEDULE_MS);
+}
+
+/**
+ * Each time round: around the circle, the progression moves to the next key (or back to its own,
+ * turned off); the walking bass starts a new line where the last one led.
+ */
+function startPass() {
+  if (player.passes > 0 && (state.ui.aroundCircle || player.shift)) moveKey();
+  player.passes += 1;
+  player.from = player.line?.landing ?? player.from;
+  player.line = null;
+}
+
+/**
+ * Around the circle, the next time round: the progression a fifth lower (up a fourth), and with it
+ * its pins and the presets' key. Twelve times round, it's back as it was. With Around the circle
+ * turned off on the way, back to its own key.
+ */
+function moveKey() {
+  if (!state.ui.aroundCircle) return goHome();
+  // Changed while away: no going back to the copy, only moving back with the changes.
+  if (!player.shift) player.home = snapshot();
+  else if (signature() !== player.moved) player.home = null;
+  player.shift = mod(player.shift + AROUND_STEP, 12);
+  if (!player.shift && player.home) Object.assign(state.ui, player.home);
+  else transposeProgression(AROUND_STEP);
+  if (!player.shift) player.home = null;
+  render();
+  player.moved = signature();
+}
+
+/** Back in the progression's own key: as it was, or moved back with what changed on the way. */
+function goHome() {
+  if (!player.shift) return;
+  if (player.home && signature() === player.moved) Object.assign(state.ui, player.home);
+  else transposeProgression(-player.shift);
+  settle();
+  render();
+}
+
+/**
+ * The key it's in now is the progression's own: a new one was loaded, or it's back home. It plays
+ * there once before moving on.
+ */
+function settle() {
+  player.shift = 0;
+  player.home = null;
+  player.moved = '';
+  player.passes = 0;
+}
+
+/** The progression `semitones` higher, its pinned voicings moved with it, and the presets' key. */
+function transposeProgression(semitones) {
+  const { ui } = state;
+  ui.chords = transposeChords(ui.chords, semitones);
+  ui.key = transposeKey(ui.key, semitones);
+  const pins = {};
+  for (const [id, pin] of Object.entries(ui.pins)) {
+    const moved = shiftVoicing(pin, semitones, ui.frets);
+    if (moved) pins[id] = moved;
+  }
+  ui.pins = pins;
+}
+
+/** What moving around the circle changes, as it is now, to come back to. */
+function snapshot() {
+  const { ui } = state;
+  return { chords: ui.chords.map((c) => ({ ...c, root: { ...c.root } })), pins: { ...ui.pins }, anchor: ui.anchor, autoAnchor: ui.autoAnchor, key: ui.key };
+}
+
+function signature() {
+  const { ui } = state;
+  return JSON.stringify([ui.chords, ui.pins, ui.anchor, ui.key]);
+}
+
+/**
+ * This time round's walking bass, made when it's first needed, and again when the chords change.
+ * It leads into the chord that comes next: the first again, around the circle in the next key.
+ */
+function bassLine(spans) {
+  const chords = spans.map((s) => s.chord);
+  const made = chords.map((c) => `${c.root.letter}${c.root.acc}${c.quality}${c.beats}`).join();
+  if (player.line?.made !== made) {
+    const shift = state.ui.aroundCircle ? AROUND_STEP : -player.shift;
+    const next = transposeChords([chords[0]], shift)[0];
+    player.line = { ...walkingBass(chords, { next, from: player.from, seed: player.seed + player.passes }), made };
+  }
+  return player.line.notes;
 }
 
 function showBeat(beat, span) {
@@ -1087,13 +1332,20 @@ function markPlaying() {
     }
   }
   $$('#beats i').forEach((dot, k) => dot.classList.toggle('on', !!shown && mod(shown.beat, 4) === k));
-  const bars = Math.ceil(state.ui.chords.reduce((sum, c) => sum + c.beats, 0) / 4);
-  const chord = id != null ? state.ui.chords.find((c) => c.id === id) : null;
+  // On the circle of fifths, its place is filled in its color.
+  const place = circlePlaying();
+  for (const node of $$('#circle-svg .place.playing')) node.classList.remove('playing', ...COLOR_CLASSES);
+  if (place) $(`#circle-svg .place[data-ring="${place.ring}"][data-index="${place.index}"]`)?.classList.add('playing', place.cls);
+  const { ui } = state;
+  const bars = Math.ceil(ui.chords.reduce((sum, c) => sum + c.beats, 0) / 4);
+  const chord = id != null ? ui.chords.find((c) => c.id === id) : null;
+  // Around the circle, the key it's in now: "in F", "in C♯m".
+  const key = ui.aroundCircle || player.shift ? ` · in ${ui.minor ? keyName(ui.key, true).replace(' minor', 'm') : ui.key}` : '';
   $('#play-status').textContent = !shown
     ? ''
     : shown.beat < 0
       ? `Count-in ${shown.beat + 5}`
-      : `${chord ? chordSymbol(chord) : ''} · bar ${Math.floor(shown.beat / 4) + 1} of ${bars}`;
+      : `${chord ? chordSymbol(chord) : ''} · bar ${Math.floor(shown.beat / 4) + 1} of ${bars}${key}`;
 }
 
 function renderPlayer() {
@@ -1108,15 +1360,24 @@ function renderPlayer() {
   $('#height').closest('.height-pick').classList.toggle('off', follow);
 }
 
-/** The audio context, made on the first Play (a click or a key), as browsers allow. */
+/**
+ * The audio context, made on the first Play (a click or a key), as browsers allow. It asks for the
+ * larger buffers meant for playback rather than for playing along live: nothing here answers a key
+ * at once, and they keep the sound whole while the app is in the background and gets less of the
+ * computer.
+ */
 function audio() {
   if (!player.ctx) {
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) return null;
     try {
-      player.ctx = new Context();
+      player.ctx = new Context({ latencyHint: 'playback' });
     } catch {
-      return null;
+      try {
+        player.ctx = new Context();
+      } catch {
+        return null;
+      }
     }
   }
   if (player.ctx.state === 'suspended') player.ctx.resume();
@@ -1124,7 +1385,10 @@ function audio() {
   return player.ctx;
 }
 
-/** The mix: the chords' sound at `volume`, dry and through a reverb at `space`, into a compressor. */
+/**
+ * The mix: the chords' sound at `volume`, dry and through a reverb at `space`, into a compressor;
+ * the walking bass at the same volume, mostly dry, so it stays clear under the chords.
+ */
 function makeMix(ctx) {
   const out = ctx.createDynamicsCompressor();
   out.connect(ctx.destination);
@@ -1141,18 +1405,24 @@ function makeMix(ctx) {
   reverb.buffer = impulse;
   const wet = ctx.createGain();
   chords.connect(reverb).connect(wet).connect(out);
+  const bass = ctx.createGain();
+  bass.connect(out);
+  const bassRoom = ctx.createGain();
+  bassRoom.gain.value = 0.25;
+  bass.connect(bassRoom).connect(reverb);
   // The click at its own volume, dry.
   const click = ctx.createGain();
   click.connect(out);
-  const mix = { out, chords, wet, click };
+  const mix = { out, chords, bass, wet, click };
   setMix(mix);
   return mix;
 }
 
-/** Space and the two volumes, at once, even while playing. */
+/** Space and the volumes, at once, even while playing. */
 function setMix(mix = player.mix) {
   if (!mix) return;
   mix.chords.gain.value = state.ui.volume / 100;
+  mix.bass.gain.value = state.ui.volume / 100;
   mix.wet.gain.value = state.ui.space / 100;
   mix.click.gain.value = state.ui.clickVolume / 100;
 }
@@ -1256,20 +1526,57 @@ function noiseBuffer() {
 
 /**
  * A chord as it starts, for `seconds`: its pinned voicing, or else its notes from the root, with
- * Bass the root an octave lower; plucked low to high, or held by a pad for the chord's length.
+ * the Root bass an octave lower; plucked low to high, or held by a pad for the chord's length.
  */
 function chordSound(chord, time, seconds) {
   const { ui } = state;
   if (ui.sound === 'off' || !player.ctx) return;
   const pinned = pinnedVoicing(chord);
   const pitches = pinned ? pinned.notes.map((n) => n.pitch) : chordNotes(chord).map((t) => lowRoot(chord) + t.semis).sort((a, b) => a - b);
-  if (ui.bass) pitches.unshift(lowRoot(chord) - 12);
+  const root = ui.bass === 'root';
+  if (root) pitches.unshift(lowRoot(chord) - 12);
   if (ui.sound === 'pluck') {
     pitches.forEach((midi, k) => pluck(midi, time + k * STRUM_S, 0.3));
     return;
   }
   const sound = SOUNDS[ui.sound];
-  pitches.forEach((midi, k) => pad(midi, time, time + seconds, sound, sound.level * (ui.bass && k === 0 ? 1.3 : 1)));
+  pitches.forEach((midi, k) => pad(midi, time, time + seconds, sound, sound.level * (root && k === 0 ? 1.3 : 1)));
+}
+
+/**
+ * A note of the walking bass at `time`, for most of a beat (`seconds`): a plucked string, its
+ * brightness dying away fast and its sound more slowly, then let go before the next note. Three
+ * waves under a low-pass filter: the fundamental is low for small speakers, the overtones carry it.
+ */
+function bassSound(midi, time, seconds) {
+  const ctx = player.ctx;
+  const freq = 440 * 2 ** ((midi - 69) / 12);
+  const end = time + Math.max(0.12, seconds * 0.88);
+  const stop = end + 0.1;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, time);
+  gain.gain.exponentialRampToValueAtTime(BASS_LEVEL, time + 0.01);
+  gain.gain.exponentialRampToValueAtTime(BASS_LEVEL * 0.4, end);
+  gain.gain.exponentialRampToValueAtTime(0.0001, end + 0.08);
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.Q.value = 1.1;
+  filter.frequency.setValueAtTime(Math.min(4000, freq * 16), time);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(240, freq * 5), time + 0.22);
+  filter.connect(gain).connect(player.mix.bass);
+  const nodes = [];
+  for (const [type, share] of [['triangle', 1], ['sine', 0.7], ['sawtooth', 0.3]]) {
+    const osc = ctx.createOscillator();
+    const amount = ctx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    amount.gain.value = share;
+    osc.connect(amount).connect(filter);
+    osc.start(time);
+    osc.stop(stop);
+    nodes.push(osc);
+  }
+  player.voices.push({ gain, nodes, stop });
 }
 
 /** One note of a pad, from `start` to `end`, then fading over its release. */
@@ -1445,7 +1752,11 @@ function loadChords(chords, title, append, label = title) {
   const before = { chords: ui.chords, pins: ui.pins, anchor: ui.anchor, autoAnchor: ui.autoAnchor, title: ui.title };
   const loaded = chords.map(newChord);
   if (append && ui.chords.length) ui.chords = [...ui.chords, ...loaded];
-  else Object.assign(ui, { chords: loaded, pins: {}, anchor: null, autoAnchor: false, title });
+  else {
+    Object.assign(ui, { chords: loaded, pins: {}, anchor: null, autoAnchor: false, title });
+    // Loaded while playing around the circle, it stays in the key it was loaded in.
+    settle();
+  }
   render();
   toast(`${append ? 'Added' : 'Loaded'} ${label}`, 'Undo', () => {
     Object.assign(state.ui, before);
@@ -1455,6 +1766,8 @@ function loadChords(chords, title, append, label = title) {
 
 function loadPreset(id, append) {
   const preset = PRESETS.find((p) => p.id === id);
+  // The circle of fifths shows the key it's in, major or minor.
+  state.ui.minor = !!preset.minor;
   loadChords(presetChords(id, state.ui.key), `${preset.name} in ${presetKey(id, state.ui.key)}`, append);
 }
 
@@ -1638,6 +1951,7 @@ function clearChords() {
   if (!ui.chords.length) return;
   const before = { chords: ui.chords, pins: ui.pins, anchor: ui.anchor, autoAnchor: ui.autoAnchor, title: ui.title };
   Object.assign(ui, { chords: [], pins: {}, anchor: null, autoAnchor: false, title: '' });
+  settle();
   render();
   toast('Cleared the progression', 'Undo', () => {
     Object.assign(state.ui, before);
@@ -1860,7 +2174,12 @@ let saveTimer = 0;
 
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => backend.saveUi(state.ui).catch((e) => toast(String(e))), SAVE_DELAY_MS);
+  saveTimer = setTimeout(() => backend.saveUi(savedUi()).catch((e) => toast(String(e))), SAVE_DELAY_MS);
+}
+
+/** What's kept: away around the circle, the progression as it is in its own key. */
+function savedUi() {
+  return player.home && signature() === player.moved ? { ...state.ui, ...player.home } : state.ui;
 }
 
 // Window
@@ -2001,6 +2320,29 @@ function bindEvents() {
     if (item) loadPreset(item.dataset.preset, !!e.target.closest('.append'));
   });
   $('#empty-add').addEventListener('click', () => loadPreset('ii-V-I', false));
+  // The circle of fifths: a major or minor key clicked is the presets' key; its heading folds it.
+  $('#circle-svg').addEventListener('click', (e) => {
+    const place = e.target.closest('.pick');
+    if (!place) return;
+    const at = CIRCLE[Number(place.dataset.index)];
+    const minor = place.dataset.ring === '1';
+    state.ui.key = minor ? at.minorKey : at.key;
+    state.ui.minor = minor;
+    renderSidebar();
+    scheduleSave();
+  });
+  $('#circle-fold').addEventListener('click', () => {
+    state.ui.circle = !state.ui.circle;
+    renderCircle();
+    scheduleSave();
+  });
+  // Around the circle: from the next time round.
+  $('#around').addEventListener('click', () => {
+    state.ui.aroundCircle = !state.ui.aroundCircle;
+    renderCircle();
+    markPlaying();
+    scheduleSave();
+  });
   // My presets: the same, and Delete; Save names the progression in a field above them.
   $('#saved').addEventListener('click', (e) => {
     const item = e.target.closest('.saved-item');
@@ -2095,7 +2437,7 @@ function bindEvents() {
   document.addEventListener('pointerdown', (e) => {
     if (!e.target.closest('.sound-pick')) showCard(null);
   });
-  for (const [list, key] of [['#sounds', 'sound'], ['#clicks', 'click'], ['#grooves', 'groove']]) {
+  for (const [list, key] of [['#sounds', 'sound'], ['#clicks', 'click'], ['#grooves', 'groove'], ['#basses', 'bass']]) {
     $(list).addEventListener('click', (e) => {
       const b = e.target.closest('button[data-choice]');
       if (!b) return;
@@ -2115,10 +2457,6 @@ function bindEvents() {
   $('#swing').addEventListener('input', (e) => {
     state.ui.swing = Number(e.target.value);
     renderSound();
-    scheduleSave();
-  });
-  $('#bass').addEventListener('change', (e) => {
-    state.ui.bass = e.target.checked;
     scheduleSave();
   });
   // The tempo: the slider, or a number typed (taken while it's one the slider has, set right on leaving).
@@ -2233,15 +2571,19 @@ function bindEvents() {
   $('#update').addEventListener('click', installUpdate);
 }
 
-/** The chords' sound: the button names it, and the card shows the choice and its settings. */
+/**
+ * The chords' sound: the button names it (and a walking bass), and the card shows the choice and its
+ * settings.
+ */
 function renderSound() {
   const { ui } = state;
-  $('#sound-name').textContent = SOUNDS[ui.sound].name;
-  $('#sound-button').setAttribute('aria-pressed', String(ui.sound !== 'off'));
+  const walking = ui.bass === 'walking';
+  $('#sound-name').textContent = walking ? (ui.sound === 'off' ? 'Walking bass' : `${SOUNDS[ui.sound].name} · bass`) : SOUNDS[ui.sound].name;
+  $('#sound-button').setAttribute('aria-pressed', String(ui.sound !== 'off' || walking));
   for (const b of $$('#sounds button')) b.setAttribute('aria-checked', String(b.dataset.choice === ui.sound));
   $('#space').value = ui.space;
   $('#volume').value = ui.volume;
-  $('#bass').checked = ui.bass;
+  for (const b of $$('#basses button')) b.setAttribute('aria-checked', String(b.dataset.choice === ui.bass));
   $('#click-name').textContent = CLICKS[ui.click].name;
   $('#click-button').setAttribute('aria-pressed', String(ui.click !== 'off'));
   for (const b of $$('#clicks button')) b.setAttribute('aria-checked', String(b.dataset.choice === ui.click));
@@ -2271,12 +2613,14 @@ function fillControls() {
         const b = el('button', null, sound.name);
         b.dataset.choice = key;
         b.setAttribute('role', 'radio');
+        if (sound.title) b.title = sound.title;
         return b;
       }),
     );
   choices('#sounds', SOUNDS);
   choices('#clicks', CLICKS);
   choices('#grooves', GROOVES);
+  choices('#basses', BASSES);
   $('#key').replaceChildren(
     ...KEYS.map((k) => {
       const option = el('option', null, k);
