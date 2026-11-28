@@ -4,6 +4,8 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+## 0.2.4 (2026-11-28)
+
 - Circle of fifths under the presets: the key they're in, with its chords by roman numeral, and your progression's chords outlined in their colors, the one playing filled in. Click a key, major or minor, to have the presets in it.
 - Around the circle: while playing, each time round the progression moves down a fifth to the next key, through all twelve. Stop, and it's back in its own key.
 - A walking bass: choose Walking under Bass, in the chords' sound, for a line with a note on every beat that leads into each chord, a new one each time round.
