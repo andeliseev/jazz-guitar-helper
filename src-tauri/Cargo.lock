@@ -1749,7 +1749,7 @@ dependencies = [
 
 [[package]]
 name = "jazz-guitar-helper"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "cpal",
  "open",

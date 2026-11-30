@@ -4,6 +4,8 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+## 0.2.6 (2026-11-30)
+
 - The sound is made a moment ahead and played by the app itself, on a sound thread the system puts first, against stutter with the app behind other windows and the computer busy.
 - Settings → Sound chooses where it plays: your audio interface, say, or headphones.
 - While it plays, a new tempo, sound or chord comes in at the next bar, as the sound is made a bar ahead.
