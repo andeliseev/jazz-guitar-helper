@@ -17,6 +17,7 @@ import {
   chordTones,
   circlePlace,
   defaultScale,
+  degreeLabel,
   fretText,
   guessKey,
   keyChords,
@@ -319,6 +320,34 @@ test('offers scales to improvise over each chord', () => {
   // On the neck: D Dorian on the high E string.
   const onHighE = scaleOnNeck(chord('Dm7'), 'dorian', { frets: 12 }).filter((n) => n.string === 1);
   assert.deepEqual(onHighE.map((n) => n.fret), [0, 1, 3, 5, 7, 8, 10, 12]); // E F G A B C D E
+});
+
+test('numbers a scale by its degrees, within the octave', () => {
+  const degrees = (text, scale) => {
+    const c = chord(text);
+    return scaleNotes(c, scale ?? chordScale(c)).map((t) => degreeLabel(t.label)).join(' ');
+  };
+  // A pentatonic box as it's learned, the 4 that tensions call the 11.
+  assert.equal(degrees('Am7', 'minorPentatonic'), 'R ♭3 4 5 ♭7');
+  assert.equal(degrees('Cmaj7', 'majorPentatonic'), 'R 2 3 5 6');
+  assert.equal(degrees('C7', 'blues'), 'R ♭3 4 ♭5 5 ♭7');
+  assert.equal(degrees('Dm7'), 'R 2 ♭3 4 5 6 ♭7');
+  assert.equal(degrees('G7', 'altered'), 'R ♭2 ♯2 3 ♯4 ♭6 ♭7');
+  // A tension of the chord's own is numbered the same way: Dm9's E is its 2.
+  assert.equal(degrees('Dm9'), 'R 2 ♭3 4 5 6 ♭7');
+  assert.equal(degrees('G7#5b9'), 'R ♭2 ♯2 3 ♯4 ♯5 ♭7');
+  assert.deepEqual(['R', '♭3', '♭♭7', '9', '♭9', '♯9', '11', '♯11', '13', '♭13'].map(degreeLabel), ['R', '♭3', '♭♭7', '2', '♭2', '♯2', '4', '♯4', '6', '♭6']);
+  // Every scale over every quality, in every key: each note a degree from 1 to 7, and named once.
+  for (const quality of Object.keys(QUALITIES)) {
+    for (const key of KEYS) {
+      const c = { root: chord(key).root, quality };
+      for (const s of scaleChoices(c)) {
+        const labels = scaleNotes(c, s).map((t) => degreeLabel(t.label));
+        for (const label of labels) assert.match(label, /^(R|[♭♯]{0,2}[2-7])$/, `${chordName(c)} ${s}: ${label}`);
+        assert.equal(new Set(labels).size, labels.length, `${chordName(c)} ${s} names each note once`);
+      }
+    }
+  }
 });
 
 test('places notes on the staff', () => {

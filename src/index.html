@@ -278,6 +278,14 @@
             <button role="radio" data-numbers="all">All</button>
           </div>
         </div>
+        <!-- With Scales on: a scale's 2nd, 4th and 6th as tensions (9 11 13), or as degrees (2 4 6). -->
+        <div class="setting-row">
+          <span>Scale notes <small class="muted">With Scales on, as tensions or as degrees</small></span>
+          <div id="scale-labels" class="segmented small" role="radiogroup" aria-label="How scales name their notes">
+            <button role="radio" data-scale-labels="tensions" title="Tensions over the chord: 9, 11 and 13">9 11 13</button>
+            <button role="radio" data-scale-labels="degrees" title="Degrees of the scale: 2, 4 and 6, as in R ♭3 4 5 ♭7">2 4 6</button>
+          </div>
+        </div>
       </section>
 
       <!-- In the app only (listOutputs): where Play's sound goes, from Rust's list of outputs. -->

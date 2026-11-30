@@ -21,6 +21,7 @@
 - The window's size and position aren't remembered between launches.
 - Bars are 4/4 only, and a chord lasts half a bar to four bars: no waltzes, no chord of one beat, no count-in other than a bar. Typing a chart's bar lines (`| Dm7 G7 | Cmaj7 | % |`) could set the lengths.
 - Scales: one per chord. One scale for the whole progression (its key) would suit modal tunes and blues. Overlay with Scales on is busy with three or more chords.
+- Scale notes is one choice for every scale. With tensions, the pentatonics and the blues scale read as players don't write them (R ♭3 11 ♭5 5 ♭7); they could take degrees whatever the choice, as modes take tensions.
 - The staff can't be clicked (to show a chord's board, say), and notes far above it pile up ledger lines where music would use 8va.
 
 ## New features
@@ -37,7 +38,6 @@
 - **Other tunings:** 7-string, DADGAD, drop D, baritone; the theory takes the tuning as a parameter already except for `TUNING`.
 - Import a chart (iReal Pro link or a text file), and share My presets as a file.
 - Scale degrees as labels relative to the key (for ii–V–I: the chord tones as degrees of C).
-- A scale's notes as degrees instead of tensions, as an option: 2, 4 and 6 for 9, 11 and 13 (a minor pentatonic box is learned as 1 ♭3 4 5 ♭7; over Gm7 the app calls its C the 11).
 - **Circle of fifths, more:** a chord clicked on it added to the progression; the tritone substitute across from a dominant; its keys reachable from the keyboard (the select is, today).
 - **Walking bass, more:** its own volume; a two-feel (half notes) for ballads and the head; enclosures and other approaches; the line on the staff.
 - **Around the circle, other ways round:** up a fifth, by half steps, by whole steps, or a random key each time.

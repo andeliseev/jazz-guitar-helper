@@ -16,6 +16,7 @@ import {
   chordSymbol,
   chordTones,
   circlePlace,
+  degreeLabel,
   fretText,
   guessKey,
   inversionName,
@@ -166,8 +167,10 @@ function defaultUi() {
     leading: false,
     // Every note of each chord on the neck, besides its voicings.
     allNotes: false,
-    // Each chord's scale on the neck, outlined (the chord's `scale`, or chordScale's default).
+    // Each chord's scale on the neck, outlined (the chord's `scale`, or chordScale's default), its
+    // 2nd, 4th and 6th named as tensions (9, 11, 13) or as degrees (2, 4, 6: Settings → Fretboard).
     scales: false,
+    scaleLabels: 'tensions',
     // The progression on a staff above the boards: each chord's voicing or notes, or its scale.
     staff: false,
     staffShows: 'chords',
@@ -260,6 +263,7 @@ function sanitize(saved) {
   ui.leading = !!saved.leading;
   ui.allNotes = !!saved.allNotes;
   ui.scales = !!saved.scales;
+  if (saved.scaleLabels === 'degrees') ui.scaleLabels = 'degrees';
   ui.staff = !!saved.staff;
   if (saved.staffShows === 'scales') ui.staffShows = 'scales';
   if (Number.isInteger(saved.bpm) && saved.bpm >= BPM_RANGE[0] && saved.bpm <= BPM_RANGE[1]) ui.bpm = saved.bpm;
@@ -759,12 +763,15 @@ function svgNode(width, height) {
  * What a board draws for a chord: its voicings, each note labeled as chosen, and with All notes on,
  * every other place its notes are on the neck, outlined (`extras`). Chord tones draws those places
  * as dots of their own (`notes`), and no voicings. With Scales on, the chord's scale is outlined
- * around them; a spot that's the chord's own keeps its look.
+ * around them; a spot that's the chord's own keeps its look. With the scale numbered by degrees
+ * (Settings), every interval on the board is: the chord's ♭9 is the scale's ♭2 too.
  */
 function layerOf(row) {
   const { ui } = state;
   const options = { frets: ui.frets, openStrings: ui.openStrings };
-  const note = (n) => ({ string: n.string, fret: n.fret, label: ui.labels === 'notes' ? n.tone.name : n.tone.label, root: n.tone.deg === 1 });
+  const degrees = ui.scales && ui.scaleLabels === 'degrees';
+  const label = (tone) => (ui.labels === 'notes' ? tone.name : degrees ? degreeLabel(tone.label) : tone.label);
+  const note = (n) => ({ string: n.string, fret: n.fret, label: label(n.tone), root: n.tone.deg === 1 });
   const scale = ui.scales ? scaleOnNeck(row.chord, chordScale(row.chord), options).map(note) : [];
   if (ui.mode === 'tones') return { cls: row.cls, voicings: [], notes: notesOnNeck(row.chord, options).map(note), extras: scale };
   return {
@@ -2297,6 +2304,7 @@ function renderSettings() {
   for (const [id, key] of [['#numbers-above', 'numbersAbove'], ['#numbers-below', 'numbersBelow']]) {
     for (const b of $$(`${id} button`)) b.setAttribute('aria-checked', String(b.dataset.numbers === state.ui[key]));
   }
+  for (const b of $$('#scale-labels button')) b.setAttribute('aria-checked', String(b.dataset.scaleLabels === state.ui.scaleLabels));
 }
 
 /** Rust sets the window's theme (and so `prefers-color-scheme`) and saves it; the page follows at once. */
@@ -2746,6 +2754,13 @@ function bindEvents() {
       render();
     });
   }
+  $('#scale-labels').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-scale-labels]');
+    if (!b) return;
+    state.ui.scaleLabels = b.dataset.scaleLabels;
+    renderSettings();
+    render();
+  });
 
   $('#toast-action').addEventListener('click', runToastAction);
   $('#update').addEventListener('click', installUpdate);

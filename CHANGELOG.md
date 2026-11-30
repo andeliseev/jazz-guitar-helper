@@ -4,6 +4,8 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+- Scales can number their notes as degrees, 2, 4 and 6 instead of 9, 11 and 13: in Settings → Fretboard, Scale notes. A minor pentatonic box then reads R ♭3 4 5 ♭7, the way it's learned.
+
 ## 0.2.6 (2026-11-30)
 
 - The sound is made a moment ahead and played by the app itself, on a sound thread the system puts first, against stutter with the app behind other windows and the computer busy.

@@ -667,7 +667,7 @@ export function scaleName(chord, scale) {
 /**
  * The notes of `scale` over `chord`, low to high from the root, as chordNotes() gives tones: a note
  * of the chord keeps its name and label (G7♯5♭9's D♯ stays ♯5), the others are named as tensions
- * above the octave (9, 11, 13).
+ * above the octave (9, 11, 13); degreeLabel() numbers them within it.
  */
 export function scaleNotes(chord, scale) {
   const own = new Map(chordNotes(chord).map((t) => [t.pc, t]));
@@ -679,6 +679,15 @@ export function scaleNotes(chord, scale) {
     const above = { 2: 9, 4: 11, 6: 13 }[deg];
     return above ? { ...t, label: intervalLabel(above, semis + 12) } : t;
   });
+}
+
+/**
+ * A label as a degree of the scale, within the octave: the tensions 9, 11 and 13 as 2, 4 and 6, with
+ * their signs (♭9 is ♭2, ♯11 ♯4), the way scales are learned: a minor pentatonic is R ♭3 4 5 ♭7.
+ * Other labels stay as they are.
+ */
+export function degreeLabel(label) {
+  return label.replace(/(9|11|13)$/, (n) => ({ 9: '2', 11: '4', 13: '6' })[n]);
 }
 
 /** The key a ready-made progression is in: "C", or "C♯ minor" for a minor one in D♭. */

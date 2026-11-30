@@ -131,6 +131,8 @@ A chord is voiced as one of the twelve four-note qualities, but has all the note
 
 `scaleNotes(chord, scale)` spells the scale from the chord's root, low to high. A note that's also the chord's keeps the chord's name and label (G7♯5♭9's D♯ is its ♯5, though the altered scale would call it E♭); the others are named as tensions above the octave: 9, 11 and 13, altered as written (♭9, ♯9, ♯11, ♭13). `scaleOnNeck` finds them on the neck, as `notesOnNeck` does a chord's notes.
 
+`degreeLabel(label)` numbers a label within the octave instead, the way scales are learned: 9, 11 and 13 are 2, 4 and 6, keeping their signs (♭9 is ♭2, ♯11 ♯4), and other labels stay as they are. A minor pentatonic is then R ♭3 4 5 ♭7, the blues scale R ♭3 4 ♭5 5 ♭7, G altered R ♭2 ♯2 3 ♯4 ♭6 ♭7. Every scale over every quality numbers each of its notes once, from R to 7.
+
 ## Lengths
 
 A chord lasts `beats` of 4/4, one of `LENGTHS`: 2, 4, 8, 12 or 16, half a bar to four bars (`lengthName`: "½ bar", "1 bar", "2 bars"). A new chord lasts a bar (`DEFAULT_BEATS`); a ready-made progression says each chord's (`PRESETS`: the I of ii–V–I lasts two bars).
