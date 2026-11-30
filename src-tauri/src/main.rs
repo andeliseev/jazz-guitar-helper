@@ -3,9 +3,11 @@
 //! Jazz Guitar Helper: the window, the saved state and updates. Everything else, the music theory
 //! included, happens in the page (src/); see docs/architecture.md.
 
+mod audio;
 mod settings;
 mod update;
 
+use audio::{Audio, Clip, Clock, OutputDevice};
 use settings::{Settings, Store, Theme};
 use tauri::{Manager, State, WebviewWindow};
 
@@ -48,10 +50,71 @@ fn open_external(url: String) -> Result<(), String> {
     open::that_detached(&url).map_err(|e| format!("Couldn't open {url}: {e}"))
 }
 
+// The player's sound out (audio.rs): the page makes the bars, Rust plays them.
+
+/// Settings → Sound: the outputs to choose from.
+#[tauri::command]
+async fn audio_devices() -> Result<Vec<OutputDevice>, String> {
+    audio::devices()
+}
+
+/// Play: the stream on the chosen output (or the system's default), and its clock.
+#[tauri::command]
+async fn audio_open(audio: State<'_, Audio>, device: Option<String>) -> Result<Clock, String> {
+    audio.open(device)
+}
+
+#[tauri::command]
+async fn audio_clock(audio: State<'_, Audio>) -> Result<Clock, String> {
+    audio.clock()
+}
+
+/// A part of a bar: its samples as the body (f32, little-endian, interleaved), and in its headers
+/// the Play it's from, the bar, its start in frames and whether it's the room.
+#[tauri::command]
+async fn audio_play(audio: State<'_, Audio>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("No sound came.".into());
+    };
+    let header = |name: &str| -> Result<u64, String> {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| format!("The sound came without {name}."))
+    };
+    let data = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    audio.play(Clip {
+        session: header("x-session")? as u32,
+        bar: header("x-bar")? as u32,
+        start: header("x-start")?,
+        room: header("x-room")? == 1,
+        data,
+    })
+}
+
+#[tauri::command]
+async fn audio_drop(audio: State<'_, Audio>, session: u32, bar: u32) -> Result<(), String> {
+    audio.drop_bar(session, bar)
+}
+
+#[tauri::command]
+async fn audio_stop(audio: State<'_, Audio>, session: u32) -> Result<(), String> {
+    audio.stop(session)
+}
+
+/// The chords', the bass's, the click's and the room's volume, 0 to 1.
+#[tauri::command]
+async fn audio_mix(audio: State<'_, Audio>, gains: [f32; 4]) -> Result<(), String> {
+    audio.mix(gains)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::PendingUpdate::default())
+        .manage(Audio::default())
         .setup(|app| {
             let store = Store::load(&app.path().app_data_dir()?);
             let theme = store.get().theme;
@@ -90,6 +153,13 @@ fn main() {
             save_ui,
             set_theme,
             open_external,
+            audio_devices,
+            audio_open,
+            audio_clock,
+            audio_play,
+            audio_drop,
+            audio_stop,
+            audio_mix,
             update::check_update,
             update::install_update
         ])

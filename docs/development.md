@@ -76,6 +76,7 @@ The app should stay small, as Unified Mail does. Current numbers on Windows x64:
 | `jazz-guitar-helper.exe` release, first version | 3.0 MB |
 | `jazz-guitar-helper.exe` release, with the links in Settings (`open` crate, +27 KB) | 3.1 MB |
 | `jazz-guitar-helper.exe` release, with updates (`tauri-plugin-updater` and the HTTP client it brings, on the OS's TLS, +603 KB) | 3.6 MB |
+| `jazz-guitar-helper.exe` release, with the sound out (`cpal` on WASAPI, its real-time thread, and `windows-sys` for power throttling, +169 KB) | 3.8 MB |
 
 The release profile in `Cargo.toml` is tuned for size: `opt-level = "s"`, `lto`, `codegen-units = 1`, `panic = "abort"`, `strip`. Before adding a crate or plugin, check what it adds with `npx tauri build --no-bundle`.
 

@@ -42,6 +42,7 @@ import {
   walkingBass,
 } from './theory.js';
 import { circleMarkup } from './circle.js';
+import { BASSES, CLICKS, GROOVES, ROOM_S, SOUNDS, STEMS, STEM_COUNT, barLength, hasRoom, renderBar, renderRoom } from './sound.js';
 import { boardHeight, boardMarkup, geometry, notesMarkup } from './fretboard.js';
 import { staffMarkup } from './staff.js';
 
@@ -202,6 +203,8 @@ function defaultUi() {
     // Fret numbers over and under each board (NUMBER_ROWS): the inlay frets' over, every fret's under.
     numbersAbove: 'inlays',
     numbersBelow: 'all',
+    // The sound output in the app (Settings → Sound): a device's id from Rust, or '' for the system's.
+    output: '',
   };
 }
 
@@ -284,6 +287,7 @@ function sanitize(saved) {
   ui.leftHanded = !!saved.leftHanded;
   ui.openStrings = saved.openStrings !== false;
   for (const key of ['numbersAbove', 'numbersBelow']) if (NUMBER_ROWS.includes(saved[key])) ui[key] = saved[key];
+  if (typeof saved.output === 'string') ui.output = saved.output;
   return ui;
 }
 
@@ -977,126 +981,150 @@ function renderStaff() {
 }
 
 // Playing (#player): a metronome walks through the progression, each chord for its length, round
-// and round, and the chord playing stands out everywhere. Web Audio, scheduled a little ahead of
-// time so the beats stay even; the screen follows with timers.
+// and round, and the chord playing stands out everywhere. The sound is made a bar at a time, a
+// moment ahead (renderBar in sound.js), and the live audio plays what's ready; the screen follows
+// with timers. docs/ui.md#playing.
 
-// How far ahead the beats are scheduled, in seconds: a moment while the window is in front, longer
-// while it's behind another or minimized, where its timers can wake up late. A beat whose time went
-// by more than LATE_S ago, while the page was busy, is skipped rather than played late.
-const LOOKAHEAD_S = 0.2;
-const AWAY_LOOKAHEAD_S = 1.5;
-const LATE_S = 0.05;
+// How far ahead the bars are planned and made, in seconds: more while the window is behind others,
+// where the page gets less of the computer. A bar starting sooner than SETTLED_S isn't made again
+// when something changes; the one after it is.
+const PLAN_AHEAD_S = 2.5;
+const AWAY_PLAN_AHEAD_S = 4;
+const SETTLED_S = 0.06;
+// The first bar starts this long after Play, for it to be made in time.
+const START_S = 0.25;
 // How much sound the audio system holds ready, in seconds: the larger, the less a busy computer
 // breaks it up.
 const AUDIO_LATENCY_S = 0.1;
-// The scheduler runs this often, from a worker's timer (clock.js).
+// The planner runs this often, from a worker's timer (clock.js).
 const SCHEDULE_MS = 25;
-const STRUM_S = 0.028;
-const REVERB_S = 3;
 // Around the circle: each time round, the progression moves up a fourth, a fifth lower.
 const AROUND_STEP = 5;
 
-// The chords' sounds. A pad holds the chord for its length: oscillators per note ([wave, frequency
-// ratio, detune in cents, level]) through a low-pass filter, fading in over `attack` and out over
-// `release`, so one chord melts into the next. `sweep` moves the filter slowly (Hz, at `sweepRate`),
-// `vibrato` wobbles the pitch.
-const SOUNDS = {
-  off: { name: 'Off' },
-  pluck: { name: 'Pluck' },
-  ambient: {
-    name: 'Ambient',
-    attack: 0.9,
-    release: 2.2,
-    cutoff: 950,
-    q: 2.2,
-    sweep: 650,
-    sweepRate: 0.13,
-    level: 0.06,
-    oscillators: [['sawtooth', 1, -6, 0.55], ['triangle', 1, 6, 1], ['sine', 2, 0, 0.35]],
-  },
-  warm: { name: 'Warm pad', attack: 0.35, release: 0.9, cutoff: 1150, q: 0.8, level: 0.065, oscillators: [['sawtooth', 1, -7, 1], ['sawtooth', 1, 7, 1]] },
-  strings: {
-    name: 'Strings',
-    attack: 0.7,
-    release: 1.3,
-    cutoff: 2300,
-    q: 0.5,
-    vibrato: 5.5,
-    level: 0.045,
-    oscillators: [['sawtooth', 1, -12, 1], ['sawtooth', 1, 0, 1], ['sawtooth', 1, 11, 1]],
-  },
-  organ: { name: 'Organ', attack: 0.04, release: 0.25, cutoff: 7000, q: 0.3, level: 0.085, oscillators: [['sine', 1, 0, 1], ['sine', 2, 0, 0.5], ['sine', 3, 0, 0.22]] },
-};
-
-// The bass while playing: none, the root an octave under each chord, or a walking line (walkingBass
-// in theory.js), a plucked note on every beat.
-const BASSES = {
-  off: { name: 'Off' },
-  root: { name: 'Root', title: 'The root an octave lower, with each chord' },
-  walking: { name: 'Walking', title: 'A walking bass line: a note on every beat, leading into each chord' },
-};
-// The walking bass's loudness at the pluck, before the chords' volume.
-const BASS_LEVEL = 0.5;
-
-// `mix`: the chords' sound and the bass go through it, dry and through a reverb, to a compressor;
-// the click goes straight to the compressor. `voices`: notes still sounding, to fade when stopping.
-// `clock`: the worker that wakes the scheduler (clock.js), null where there's none.
-// Each time round is a `pass`. Around the circle, `shift` is how far up the progression has moved
-// from its own key, `home` what it was before (the chords, pins and key) and `moved` how it was
-// left after the last move, to tell whether it was changed since. `line` is this time round's
-// walking bass, `from` the note the last one led to, `seed` makes each Play's lines different.
-// `resound`: the progression moved at once (Undo), so the chord sounds again at the next beat.
+// `out`: where the sound goes, 'rust' (the app's own sound out, rustOut) or 'web' (Web Audio, in a
+// browser, or when Rust's can't open); null until the first Play. `ctx` and `mix`: Web Audio's live
+// audio, its stems' volumes into a compressor (makeMix). `clock`: the worker that wakes the planner
+// (clock.js), null where there's none. `starting`: Play waiting for the sound out to open.
+// Each time round is a pass: `pass` is the one on screen (-1 during the count-in), `cursor` where
+// planning goes on ({ pass, beat, time }), `bars` the bars planned and made, `rendering` the one
+// being made, `lines` the walking bass's line for each pass, `seed` making each Play's lines
+// different, `session` this Play's fader.
+// Around the circle, `shift` is how far up the progression has moved from its own key, `home` what
+// it was before (the chords, pins and key) and `moved` how it was left after the last move, to
+// tell whether it was changed since; `passes` counts the times round since it last settled.
 // `nextKey`: a key clicked on the circle while playing, { key, minor }, reached as it starts again.
 const player = {
+  out: null,
   ctx: null,
   mix: null,
   clock: undefined,
-  buffers: new Map(),
-  noise: null,
-  voices: [],
+  starting: false,
   playing: false,
+  barIds: 0,
+  sessions: 0,
   timer: 0,
-  next: 0,
-  beat: 0,
   shown: null,
+  pass: 0,
+  cursor: null,
+  bars: [],
+  rendering: null,
+  lines: new Map(),
+  seed: 1,
+  session: null,
   passes: 0,
   shift: 0,
   home: null,
   moved: '',
-  line: null,
-  from: null,
-  seed: 1,
-  resound: false,
   nextKey: null,
 };
 
-// The click's sounds: Tick (a short triangle), Wood (a woodblock: two sines and a knock of noise),
-// Hi-hat (noise above 7 kHz), Beep (a sine), Ride (a cymbal: metallic partials, ringing). A
-// stronger beat is higher, or longer, or louder.
-const CLICKS = {
-  off: { name: 'Off' },
-  tick: { name: 'Tick' },
-  wood: { name: 'Wood' },
-  hihat: { name: 'Hi-hat' },
-  beep: { name: 'Beep' },
-  ride: { name: 'Ride' },
-};
-
-// The click's rhythms: every beat with 1 stronger; only 2 and 4, as a drummer's hi-hat; or swing,
-// the ride's "ding, ding-a, ding, ding-a", 2 and 4 stronger, with the swung eighth before them.
-const GROOVES = {
-  every: { name: 'Every beat' },
-  backbeat: { name: '2 & 4' },
-  swing: { name: 'Swing' },
-};
 const SWING_RANGE = [50, 75];
 
-const clock = () => (player.ctx ? player.ctx.currentTime : performance.now() / 1000);
+/** The sound's time, in seconds: the sound out's own clock, which the bars are planned on. */
+function clock() {
+  if (player.out === 'rust') return rustOut.now();
+  return player.ctx ? player.ctx.currentTime : performance.now() / 1000;
+}
+
+/** How long sound takes to reach the speakers, in seconds; the screen waits as long. */
+function latency() {
+  if (player.out === 'rust') return Math.min(0.5, rustOut.delay);
+  return player.ctx ? Math.min(0.5, (player.ctx.baseLatency || 0) + (player.ctx.outputLatency || 0)) : 0;
+}
+
+/**
+ * The app's own sound out (audio.rs): a stream on the output chosen in Settings, on a real-time
+ * thread of the app's, which the web view's slowdowns in the background don't reach. The bars made
+ * here go to it with the frame they start at, the volumes as they change. Its clock is read now and
+ * then (`frames` played at `rate`, as `base`) and counted on from `at` in between.
+ */
+const rustOut = {
+  rate: 0,
+  base: 0,
+  at: 0,
+  delay: 0,
+  async open() {
+    this.sync(await tauri.core.invoke('audio_open', { device: state.ui.output || null }));
+  },
+  sync(clock) {
+    this.rate = clock.rate;
+    this.base = clock.frames / clock.rate;
+    this.at = performance.now();
+    this.delay = clock.latency;
+  },
+  /** Reads its clock again, a second after the last time, so this one doesn't drift from it. */
+  resync() {
+    if (performance.now() - this.at < 1000) return;
+    this.at = performance.now();
+    tauri.core.invoke('audio_clock').then((c) => this.sync(c), () => {});
+  },
+  now() {
+    return this.base + (performance.now() - this.at) / 1000;
+  },
+  /** Part of a bar, its channels interleaved, as the request's body; what it is, in its headers. */
+  play(bar, buffer, room, session) {
+    const channels = buffer.numberOfChannels;
+    const data = new Float32Array(buffer.length * channels);
+    for (let c = 0; c < channels; c++) {
+      const samples = buffer.getChannelData(c);
+      for (let i = 0; i < samples.length; i++) data[i * channels + c] = samples[i];
+    }
+    const headers = { 'x-session': String(session), 'x-bar': String(bar.id), 'x-start': String(Math.max(0, Math.round(bar.time * this.rate))), 'x-room': room ? '1' : '0' };
+    tauri.core.invoke('audio_play', new Uint8Array(data.buffer), { headers }).catch((e) => console.warn(e));
+  },
+  drop(session, bar) {
+    tauri.core.invoke('audio_drop', { session, bar: bar.id }).catch(() => {});
+  },
+  stop(session) {
+    tauri.core.invoke('audio_stop', { session }).catch(() => {});
+  },
+  mix(gains) {
+    tauri.core.invoke('audio_mix', { gains }).catch(() => {});
+  },
+};
+
+/**
+ * The sound out for Play: in the app, Rust's (or Web Audio's, with a toast, when it can't open);
+ * in a browser, Web Audio's. Null with neither: the screen plays along without sound.
+ */
+async function openSound() {
+  if (tauri) {
+    try {
+      await rustOut.open();
+      player.out = 'rust';
+      setMix();
+      return;
+    } catch (e) {
+      toast(String(e));
+    }
+  }
+  player.out = audio() ? 'web' : null;
+}
 
 /** Where each chord starts in the progression and how long it lasts, in beats. */
-function timeline() {
+function timeline(chords = state.ui.chords) {
   let start = 0;
-  return state.ui.chords.map((chord, index) => {
+  return chords.map((chord, index) => {
     const span = { chord, index, start, beats: chord.beats };
     start += chord.beats;
     return span;
@@ -1128,22 +1156,26 @@ function togglePlay() {
   else startPlaying();
 }
 
-function startPlaying() {
-  if (!state.ui.chords.length) return;
-  audio();
+async function startPlaying() {
+  const { ui } = state;
+  if (!ui.chords.length || player.starting) return;
+  player.starting = true;
+  await openSound();
+  player.starting = false;
+  if (!ui.chords.length) return;
   player.playing = true;
-  // A bar of clicks first: the count-in's beats are -4 to -1.
-  player.beat = state.ui.countIn ? -4 : 0;
-  player.next = clock() + 0.1;
   player.shown = null;
   player.passes = 0;
-  player.line = null;
-  player.from = null;
-  player.resound = false;
   player.nextKey = null;
+  player.lines.clear();
   player.seed = Math.floor(Math.random() * 1e6);
+  player.session = openSession();
+  // A bar of clicks first, the count-in, its beats -4 to -1; or the first time round at once.
+  player.pass = ui.countIn ? -1 : 0;
+  player.cursor = { pass: player.pass, beat: ui.countIn ? -4 : 0, time: clock() + START_S };
+  if (!ui.countIn) startPass();
   renderPlayer();
-  if (state.ui.follow) renderBoards();
+  if (ui.follow) renderBoards();
   startClock();
   schedule();
 }
@@ -1152,7 +1184,10 @@ function stopPlaying() {
   const followed = following();
   player.playing = false;
   stopClock();
-  fadeVoices();
+  for (const bar of player.bars) dropBar(bar);
+  player.bars = [];
+  closeSession(player.session);
+  player.session = null;
   player.shown = null;
   renderPlayer();
   // A key clicked while playing that wasn't reached yet: there now. Around the circle, back in the
@@ -1165,7 +1200,7 @@ function stopPlaying() {
 }
 
 /**
- * Wakes the scheduler every SCHEDULE_MS: a worker's timer (clock.js), which keeps time while the
+ * Wakes the planner every SCHEDULE_MS: a worker's timer (clock.js), which keeps time while the
  * window is behind others, where the page's own timers are slowed down; or, where a worker can't
  * start, the page's own (schedule sets it).
  */
@@ -1193,68 +1228,292 @@ function stopClock() {
 }
 
 /**
- * Schedules the beats due in the next moment: their click, the chord's sound as it starts and again
- * at each bar it lasts into (a pad holds it to the bar's end), the walking bass, and the screen.
- * Round and round, each time round starting a pass (startPass).
+ * The planner: bars made from what changed are made again (replan), the bars due in the next few
+ * seconds are planned (planBar) and made one at a time (renderBars), and the ones over are let go.
+ * It plans no further than the time round after the one on screen.
  */
 function schedule() {
   clearTimeout(player.timer);
   if (!player.playing) return;
-  let spans = timeline();
-  let total = spans.reduce((sum, s) => sum + s.beats, 0);
-  if (!total) return stopPlaying();
+  if (player.out === 'rust') rustOut.resync();
   const now = clock();
-  // Behind another window or minimized, further ahead: its timers may wake up late.
-  const ahead = document.hidden || !document.hasFocus() ? AWAY_LOOKAHEAD_S : LOOKAHEAD_S;
-  // Sound reaches the speakers this long after its time; the screen waits for it.
-  const latency = player.ctx ? Math.min(0.5, (player.ctx.baseLatency || 0) + (player.ctx.outputLatency || 0)) : 0;
+  replan(now);
   // Far behind (the computer slept, say): carry on from now.
-  if (player.next < now - 1) player.next = now + 0.05;
-  while (player.next < now + ahead) {
-    // The progression may have changed while playing.
-    if (player.beat >= total) player.beat = 0;
-    if (player.beat === 0) {
-      startPass();
-      spans = timeline();
-      total = spans.reduce((sum, s) => sum + s.beats, 0);
-      if (!total) return stopPlaying();
-    }
-    const beat = player.beat;
-    const time = player.next;
-    const beatS = 60 / state.ui.bpm;
-    const span = beat >= 0 ? spans.find((s) => beat < s.start + s.beats) : null;
-    // A beat whose time went by while the page was busy is skipped, not played late with the next.
-    if (time > now - LATE_S) {
-      if (player.ctx) {
-        clickBeat(beat, time, beatS);
-        // As a chord starts, at each bar it lasts into, and at once after the progression moved.
-        if (span && (player.resound || beat === span.start || mod(beat, 4) === 0)) {
-          const until = Math.min(span.start + span.beats, (Math.floor(beat / 4) + 1) * 4);
-          chordSound(span.chord, time, (until - beat) * beatS);
-          player.resound = false;
-        }
-        if (span && state.ui.bass === 'walking') bassSound(bassLine(spans)[beat], time, beatS);
-      }
-      setTimeout(() => showBeat(beat, span), Math.max(0, (time + latency - clock()) * 1000));
-    }
-    player.next += beatS;
-    player.beat = (player.beat + 1) % total;
+  if (player.cursor.time < now - 1) player.cursor.time = now + START_S;
+  const ahead = document.hidden || !document.hasFocus() ? AWAY_PLAN_AHEAD_S : PLAN_AHEAD_S;
+  while (player.cursor.time < now + ahead && player.cursor.pass <= player.pass + 1) {
+    const bar = planBar(player.cursor);
+    if (!bar) return stopPlaying();
+    player.bars.push(bar);
+    player.cursor = bar.next;
   }
-  player.voices = player.voices.filter((v) => v.stop > clock());
+  player.bars = player.bars.filter((bar) => bar.time + bar.length > now);
+  renderBars();
   if (!player.clock) player.timer = setTimeout(schedule, SCHEDULE_MS);
 }
 
 /**
- * Each time round: around the circle, the progression moves to the next key (or back to its own,
- * turned off); the walking bass starts a new line where the last one led.
+ * What changed since bars were planned (the tempo, a sound, a chord, a key clicked): the first bar
+ * planned from something else, and every bar after it, is dropped, and planning starts again there.
+ * The bar playing, or about to, plays on as it was.
+ */
+function replan(now) {
+  const sigs = new Map();
+  const sig = (pass) => {
+    if (!sigs.has(pass)) sigs.set(pass, pass < 0 ? countInSig() : passPlan(pass).sig);
+    return sigs.get(pass);
+  };
+  const at = player.bars.findIndex((bar) => bar.time > now + SETTLED_S && bar.sig !== sig(bar.pass));
+  if (at < 0) return;
+  const first = player.bars[at];
+  player.cursor = { pass: first.pass, beat: first.beat, time: first.time };
+  for (const bar of player.bars.splice(at)) dropBar(bar);
+}
+
+/** A bar let go: its timers cleared, its sound stopped (before it starts, it never plays). */
+function dropBar(bar) {
+  bar.dropped = true;
+  for (const timer of bar.timers) clearTimeout(timer);
+  if (bar.sent && player.out === 'rust' && player.session) rustOut.drop(player.session.id, bar);
+  for (const source of [bar.drySource, bar.roomSource]) {
+    try {
+      source?.stop();
+    } catch {
+      // Already stopped.
+    }
+  }
+}
+
+const countInSig = () => JSON.stringify([state.ui.bpm, state.ui.click]);
+
+/**
+ * What the next time round will have, without moving there (startPass does, as it comes): the
+ * chords and pins in the key clicked, around the circle in the next key, back home, or as they
+ * are. `moved` says which.
+ */
+function nextPass() {
+  const { ui } = state;
+  const moved = (semitones, kind) => ({ chords: transposeChords(ui.chords, semitones), pins: movePins(ui.pins, semitones), moved: kind });
+  if (player.nextKey) return moved(keyShift(ui.key, ui.minor, player.nextKey.key, player.nextKey.minor), 'key');
+  if (player.passes > 0 && (ui.aroundCircle || player.shift)) {
+    if (!ui.aroundCircle) {
+      if (player.home && signature() === player.moved) return { chords: player.home.chords, pins: player.home.pins, moved: 'home' };
+      return moved(-player.shift, 'home');
+    }
+    if (!mod(player.shift + AROUND_STEP, 12) && player.home && signature() === player.moved) return { chords: player.home.chords, pins: player.home.pins, moved: 'around' };
+    return moved(AROUND_STEP, 'around');
+  }
+  return { chords: ui.chords, pins: ui.pins, moved: null };
+}
+
+/**
+ * What time round `pass` plays: the progression as it is, for the one on screen, or as it will be,
+ * for the next (nextPass). Its chords and pins, where each chord starts (`spans`), its length in
+ * beats, the chord that comes after its last (for the walking bass to lead into), and `sig`, all
+ * that its bars are made from.
+ */
+function passPlan(pass) {
+  const { ui } = state;
+  const next = nextPass();
+  const now = pass <= player.pass;
+  const chords = now ? ui.chords : next.chords;
+  const pins = now ? ui.pins : next.pins;
+  // After the next time round: around the circle a fifth lower again, unless it's just settled.
+  const again = ui.aroundCircle && next.moved !== 'key' && next.moved !== 'home';
+  const after = now ? next.chords[0] : again ? transposeChords([next.chords[0]], AROUND_STEP)[0] : next.chords[0];
+  const spans = timeline(chords);
+  const total = spans.reduce((sum, s) => sum + s.beats, 0);
+  const sig = JSON.stringify([
+    [ui.bpm, ui.sound, ui.bass, ui.click, ui.groove, ui.swing],
+    [ui.mode, ui.drop, ui.sets, ui.inversions, ui.frets, ui.openStrings],
+    chords,
+    pins,
+    after && [after.root, after.quality],
+  ]);
+  return { chords, pins, spans, total, after, sig };
+}
+
+/** The progression's pins moved `semitones` up the neck with their chords (shiftVoicing). */
+function movePins(pins, semitones) {
+  const moved = {};
+  for (const [id, pin] of Object.entries(pins)) {
+    const to = shiftVoicing(pin, semitones, state.ui.frets);
+    if (to) moved[id] = to;
+  }
+  return moved;
+}
+
+/**
+ * The notes a chord sounds: its pinned voicing when it's one drawn (voicings, its drop type,
+ * strings and inversion chosen), or else its notes from the root under middle C.
+ */
+function chordPitches(chord, pin) {
+  const { ui } = state;
+  const [drop, set] = pin ? pin.split('.') : [];
+  if (pin && !chord.hidden && ui.mode === 'voicings' && drop === ui.drop && ui.sets[drop]?.includes(set)) {
+    const voicing = voicings(chord, drop, set, { frets: ui.frets, openStrings: ui.openStrings }).find((v) => v.id === pin);
+    if (voicing && ui.inversions.includes(voicing.inversion)) return voicing.notes.map((n) => n.pitch);
+  }
+  return chordNotes(chord)
+    .map((t) => lowRoot(chord) + t.semis)
+    .sort((a, b) => a - b);
+}
+
+/**
+ * The walking bass's line for time round `pass` (walkingBass), made once, and again when its chords,
+ * the chord after them or where the line before it led change. The same seed, so it's the same
+ * line up to the bar that leads somewhere else.
+ */
+function lineFor(pass, plan) {
+  const from = player.lines.get(pass - 1)?.landing ?? null;
+  const made = JSON.stringify([plan.chords.map((c) => [c.root, c.quality, c.beats]), plan.after && [plan.after.root, plan.after.quality], from]);
+  const kept = player.lines.get(pass);
+  if (kept?.made === made) return kept;
+  const line = { ...walkingBass(plan.chords, { next: plan.after, from, seed: player.seed + pass }), made };
+  player.lines.set(pass, line);
+  for (const old of player.lines.keys()) if (old < pass - 2) player.lines.delete(old);
+  return line;
+}
+
+/**
+ * A beat's click in the chosen rhythm (GROOVES), `at` seconds into its bar, a beat lasting `beatS`.
+ * The count-in is every beat whatever the rhythm, so "one" is heard before 2 and 4 take over.
+ */
+function clickEvents(events, beat, at, beatS) {
+  const { click, groove, swing } = state.ui;
+  if (click === 'off') return;
+  const add = (time, accent, level = 1) => events.push({ type: 'click', at: time, kind: click, accent, level });
+  const inBar = mod(beat, 4);
+  if (beat < 0 || groove === 'every') return add(at, inBar === 0);
+  const two = inBar === 1 || inBar === 3;
+  if (groove === 'backbeat') {
+    if (two) add(at, false);
+    return;
+  }
+  // Swing: every beat, 2 and 4 stronger; on 1 and 3, also the softer swung eighth leading to them.
+  add(at, two);
+  if (!two) add(at + (swing / 100) * beatS, false, 0.6);
+}
+
+/**
+ * A bar from `cursor`: up to the next bar line or the end of the time round (or the count-in's four
+ * clicks). What it plays, as events for renderBar: each beat's click; a chord as it starts and again
+ * at each bar it lasts into, to the bar's end or its own; the walking bass's note. And timers for
+ * the screen: each beat, and the time round starting (enterPass). Null with no chords.
+ */
+function planBar({ pass, beat, time }) {
+  const { ui } = state;
+  const beatS = 60 / ui.bpm;
+  const events = [];
+  const timers = [];
+  const wait = latency();
+  const at = (seconds, fn) => timers.push(setTimeout(fn, Math.max(0, (time + seconds + wait - clock()) * 1000)));
+  if (pass < 0) {
+    for (let k = 0; k < 4; k++) {
+      clickEvents(events, k - 4, k * beatS, beatS);
+      at(k * beatS, () => showBeat(k - 4, null));
+    }
+    const seconds = 4 * beatS;
+    return { id: ++player.barIds, pass, beat: -4, time, seconds, length: barLength(seconds, events), events, room: false, timers, sig: countInSig(), next: { pass: 0, beat: 0, time: time + seconds } };
+  }
+  const plan = passPlan(pass);
+  if (!plan.total) return null;
+  // The progression may have got shorter: its start again.
+  const start = beat < plan.total ? beat : 0;
+  const end = Math.min(plan.total, start - mod(start, 4) + 4);
+  const line = ui.bass === 'walking' ? lineFor(pass, plan) : null;
+  const entering = start === 0 && pass > player.pass;
+  for (let b = start; b < end; b++) {
+    const offset = (b - start) * beatS;
+    clickEvents(events, b, offset, beatS);
+    const span = plan.spans.find((s) => b < s.start + s.beats);
+    if (span && ui.sound !== 'off' && (b === span.start || mod(b, 4) === 0)) {
+      const until = Math.min(span.start + span.beats, (Math.floor(b / 4) + 1) * 4);
+      events.push({
+        type: 'chord',
+        at: offset,
+        seconds: (until - b) * beatS,
+        pitches: chordPitches(span.chord, plan.pins[span.chord.id]),
+        sound: ui.sound,
+        root: ui.bass === 'root' ? lowRoot(span.chord) - 12 : null,
+      });
+    }
+    if (span && line) events.push({ type: 'bass', at: offset, midi: line.notes[b], seconds: beatS });
+    at(offset, () => {
+      if (entering && b === 0) enterPass(pass);
+      showBeat(b, span);
+    });
+  }
+  const seconds = (end - start) * beatS;
+  const next = end >= plan.total ? { pass: pass + 1, beat: 0, time: time + seconds } : { pass, beat: end, time: time + seconds };
+  const room = hasRoom(events);
+  // How long it sounds, with its room's tail.
+  const length = barLength(seconds, events) + (room ? ROOM_S : 0);
+  return { id: ++player.barIds, pass, beat: start, time, seconds, length, events, room, timers, sig: plan.sig, next };
+}
+
+/**
+ * The bars planned, made one at a time ahead of their time: every bar dry first (renderBar), then
+ * their rooms (renderRoom), each played as soon as it's ready.
+ */
+async function renderBars() {
+  if (player.rendering || !player.out) return;
+  const live = (b) => !b.dropped && !b.failed;
+  const dry = player.bars.find((b) => live(b) && !b.dry);
+  const bar = dry || player.bars.find((b) => live(b) && b.room && !b.wet);
+  if (!bar) return;
+  const { session } = player;
+  player.rendering = bar;
+  try {
+    const rate = player.out === 'rust' ? rustOut.rate : player.ctx.sampleRate;
+    if (dry) bar.dry = await renderBar(rate, bar.seconds, bar.events);
+    else bar.wet = await renderRoom(bar.dry);
+  } catch (e) {
+    console.warn(e);
+    bar.failed = true;
+  }
+  player.rendering = null;
+  if (!player.playing || session !== player.session) return;
+  if (!bar.dropped && !bar.failed) {
+    if (player.out === 'rust') {
+      rustOut.play(bar, dry ? bar.dry : bar.wet, !dry, session.id);
+      bar.sent = true;
+    } else if (dry) bar.drySource = playBuffer(bar, bar.dry, session.dry);
+    else bar.roomSource = playBuffer(bar, bar.wet, session.room);
+  }
+  renderBars();
+}
+
+/**
+ * Part of a bar made, played from the bar's time; made late, from where it should be by now; too
+ * late, not at all.
+ */
+function playBuffer(bar, buffer, into) {
+  const { ctx } = player;
+  const late = ctx.currentTime - bar.time;
+  if (late > bar.seconds) return null;
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(into);
+  source.start(Math.max(bar.time, ctx.currentTime), Math.max(0, late));
+  return source;
+}
+
+/** The time round on screen moves on, as its first beat comes. */
+function enterPass(pass) {
+  if (!player.playing || pass <= player.pass) return;
+  player.pass = pass;
+  startPass();
+}
+
+/**
+ * Each time round: a key clicked meanwhile (or during the count-in) is reached; around the circle,
+ * the progression moves to the next key, or back to its own with it turned off.
  */
 function startPass() {
-  // A key clicked meanwhile (or during the count-in) comes first; around the circle goes on from there.
   if (player.nextKey) moveToNext();
   else if (player.passes > 0 && (state.ui.aroundCircle || player.shift)) moveKey();
   player.passes += 1;
-  player.from = player.line?.landing ?? player.from;
-  player.line = null;
 }
 
 /**
@@ -1328,7 +1587,6 @@ function moveToKey(key, minor) {
   if (!shift) return;
   toast(`Moved to ${keyName(key, minor)}`, 'Undo', () => {
     Object.assign(state.ui, before);
-    retune();
     settle();
     render();
   });
@@ -1356,24 +1614,12 @@ function nameKey(key, minor) {
   scheduleSave();
 }
 
-/** The progression moved while playing: what's sounding fades, and its chord sounds again from the next beat. */
-function retune() {
-  if (!player.playing) return;
-  fadeVoices();
-  player.resound = true;
-}
-
 /** The progression `semitones` higher, its pinned voicings moved with it, and the presets' key. */
 function transposeProgression(semitones) {
   const { ui } = state;
   ui.chords = transposeChords(ui.chords, semitones);
   ui.key = transposeKey(ui.key, semitones);
-  const pins = {};
-  for (const [id, pin] of Object.entries(ui.pins)) {
-    const moved = shiftVoicing(pin, semitones, ui.frets);
-    if (moved) pins[id] = moved;
-  }
-  ui.pins = pins;
+  ui.pins = movePins(ui.pins, semitones);
 }
 
 /** What moving around the circle changes, as it is now, to come back to. */
@@ -1385,27 +1631,6 @@ function snapshot() {
 function signature() {
   const { ui } = state;
   return JSON.stringify([ui.chords, ui.pins, ui.anchor, ui.key]);
-}
-
-/**
- * This time round's walking bass, made when it's first needed, and again when the chords change.
- * It leads into the chord that comes next: the first again, around the circle in the next key.
- */
-function bassLine(spans) {
-  const { ui } = state;
-  const chords = spans.map((s) => s.chord);
-  // How far the first chord moves for the next time round: to a key clicked, around the circle,
-  // or back home.
-  const { nextKey } = player;
-  const shift = nextKey ? keyShift(ui.key, ui.minor, nextKey.key, nextKey.minor) : ui.aroundCircle ? AROUND_STEP : -player.shift;
-  // Made again with the same seed when that changes: the same line up to its last bar, which then
-  // leads somewhere else.
-  const made = chords.map((c) => `${c.root.letter}${c.root.acc}${c.quality}${c.beats}`).join() + `>${shift}`;
-  if (player.line?.made !== made) {
-    const next = transposeChords([chords[0]], shift)[0];
-    player.line = { ...walkingBass(chords, { next, from: player.from, seed: player.seed + player.passes }), made };
-  }
-  return player.line.notes;
 }
 
 function showBeat(beat, span) {
@@ -1483,12 +1708,12 @@ function renderPlayer() {
  * The audio context, made on the first Play (a click or a key), as browsers allow. It asks for
  * large buffers (AUDIO_LATENCY_S) rather than the small ones for playing along live: nothing here
  * answers a key at once, and they keep the sound whole while the app is in the background and gets
- * less of the computer. The screen waits as long for the sound (schedule).
+ * less of the computer. The screen waits as long for the sound (latency).
  */
 function audio() {
   if (!player.ctx) {
     const Context = window.AudioContext || window.webkitAudioContext;
-    if (!Context) return null;
+    if (!Context || typeof OfflineAudioContext === 'undefined') return null;
     try {
       player.ctx = new Context({ latencyHint: AUDIO_LATENCY_S });
     } catch {
@@ -1505,317 +1730,66 @@ function audio() {
 }
 
 /**
- * The mix: the chords' sound at `volume`, dry and through a reverb at `space`, into a compressor;
- * the walking bass at the same volume, mostly dry, so it stays clear under the chords.
+ * The live mix: the bars' dry stems (STEMS) apart and their rooms, each at its volume, into a
+ * compressor: the chords and the bass at Volume, the room at Volume and Space, the click at its own.
+ * So these change at once, even in a bar already made.
  */
 function makeMix(ctx) {
   const out = ctx.createDynamicsCompressor();
   out.connect(ctx.destination);
-  const chords = ctx.createGain();
-  chords.connect(out);
-  // A room: a few seconds of noise fading away, as the reverb's impulse.
-  const reverb = ctx.createConvolver();
-  const length = Math.round(ctx.sampleRate * REVERB_S);
-  const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
-  for (let ch = 0; ch < 2; ch++) {
-    const data = impulse.getChannelData(ch);
-    for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length) ** 2.6;
-  }
-  reverb.buffer = impulse;
-  const wet = ctx.createGain();
-  chords.connect(reverb).connect(wet).connect(out);
-  const bass = ctx.createGain();
-  bass.connect(out);
-  const bassRoom = ctx.createGain();
-  bassRoom.gain.value = 0.25;
-  bass.connect(bassRoom).connect(reverb);
-  // The click at its own volume, dry.
-  const click = ctx.createGain();
-  click.connect(out);
-  const mix = { out, chords, bass, wet, click };
+  const split = ctx.createChannelSplitter(STEM_COUNT);
+  const level = () => {
+    const gain = ctx.createGain();
+    gain.connect(out);
+    return gain;
+  };
+  const mix = { out, split, chords: level(), bass: level(), click: level(), room: level() };
+  split.connect(mix.chords, STEMS.chords);
+  split.connect(mix.bass, STEMS.bass);
+  split.connect(mix.click, STEMS.click);
   setMix(mix);
   return mix;
 }
 
 /** Space and the volumes, at once, even while playing. */
 function setMix(mix = player.mix) {
+  const volume = state.ui.volume / 100;
+  const gains = [volume, volume, state.ui.clickVolume / 100, volume * (state.ui.space / 100)];
+  if (player.out === 'rust') rustOut.mix(gains);
   if (!mix) return;
-  mix.chords.gain.value = state.ui.volume / 100;
-  mix.bass.gain.value = state.ui.volume / 100;
-  mix.wet.gain.value = state.ui.space / 100;
-  mix.click.gain.value = state.ui.clickVolume / 100;
+  [mix.chords.gain.value, mix.bass.gain.value, mix.click.gain.value, mix.room.gain.value] = gains;
 }
 
 /**
- * A beat's click in the chosen rhythm (GROOVES), at `time`, a beat lasting `beat` seconds. The
- * count-in is every beat whatever the rhythm, so "one" is heard before 2 and 4 take over.
+ * A Play: its number, under which Rust's sound out keeps its bars, to drop or fade them; with Web
+ * Audio, its faders, one for the bars' dry stems and one for their rooms, which its bars go
+ * through, so Stop fades them all out at once.
  */
-function clickBeat(index, time, beat) {
-  const { groove, swing } = state.ui;
-  const inBar = mod(index, 4);
-  if (index < 0 || groove === 'every') return tick(time, inBar === 0);
-  const two = inBar === 1 || inBar === 3;
-  if (groove === 'backbeat') {
-    if (two) tick(time, false);
-    return;
-  }
-  // Swing: every beat, 2 and 4 stronger; on 1 and 3, also the softer swung eighth leading to them.
-  tick(time, two);
-  if (!two) tick(time + (swing / 100) * beat, false, 0.6);
-}
-
-/** The metronome's click in its sound (CLICKS), stronger with `accent`, at `level` of its loudness. */
-function tick(time, accent, level = 1) {
-  const ctx = player.ctx;
-  const kind = state.ui.click;
-  if (kind === 'off') return;
-  // A sound that dies away: `peak` reached at once, gone after `length` seconds. Kept with the
-  // voices, so Stop silences the clicks scheduled ahead too.
-  const envelope = (peak, length) => {
+function openSession() {
+  const id = ++player.sessions;
+  const { ctx } = player;
+  if (player.out !== 'web' || !ctx) return { id };
+  const fader = (channels, into) => {
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.exponentialRampToValueAtTime(peak * level, time + 0.002);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + length);
-    gain.connect(player.mix.click);
+    gain.channelCount = channels;
+    gain.channelCountMode = 'explicit';
+    gain.channelInterpretation = 'discrete';
+    gain.connect(into);
     return gain;
   };
-  const keep = (gain, nodes, peak, length) => player.voices.push({ gain, nodes, start: time, stop: time + length + 0.01, level: peak * level });
-  const tone = (type, freq, peak, length) => {
-    const osc = ctx.createOscillator();
-    const gain = envelope(peak, length);
-    osc.type = type;
-    osc.frequency.value = freq;
-    osc.connect(gain);
-    osc.start(time);
-    osc.stop(time + length + 0.01);
-    keep(gain, [osc], peak, length);
-  };
-  const noise = (filterType, freq, q, peak, length) => {
-    const source = ctx.createBufferSource();
-    const gain = envelope(peak, length);
-    source.buffer = noiseBuffer();
-    const filter = ctx.createBiquadFilter();
-    filter.type = filterType;
-    filter.frequency.value = freq;
-    filter.Q.value = q;
-    source.connect(filter).connect(gain);
-    source.start(time);
-    source.stop(time + length + 0.01);
-    keep(gain, [source], peak, length);
-  };
-  if (kind === 'tick') {
-    tone('triangle', accent ? 1760 : 1320, accent ? 0.5 : 0.3, 0.045);
-  } else if (kind === 'wood') {
-    tone('sine', accent ? 1250 : 950, accent ? 0.55 : 0.4, 0.07);
-    tone('sine', accent ? 2100 : 1600, 0.12, 0.03);
-    noise('bandpass', 2600, 4, 0.25, 0.012);
-  } else if (kind === 'hihat') {
-    noise('highpass', 7000, 0.7, accent ? 0.5 : 0.3, accent ? 0.09 : 0.045);
-  } else if (kind === 'ride') {
-    // Six square waves at clashing pitches, as drum machines make cymbals, kept to the highs and
-    // left to ring; a sine adds the bell's ping.
-    const [peak, length] = accent ? [0.24, 1.1] : [0.16, 0.8];
-    const out = envelope(peak, length);
-    const band = ctx.createBiquadFilter();
-    band.type = 'bandpass';
-    band.frequency.value = 8500;
-    band.Q.value = 0.7;
-    const high = ctx.createBiquadFilter();
-    high.type = 'highpass';
-    high.frequency.value = 5500;
-    band.connect(high).connect(out);
-    const partials = [205.3, 304.4, 369.6, 522.7, 540, 800].map((freq) => {
-      const osc = ctx.createOscillator();
-      osc.type = 'square';
-      osc.frequency.value = freq;
-      osc.connect(band);
-      osc.start(time);
-      osc.stop(time + 1.2);
-      return osc;
-    });
-    keep(out, partials, peak, length);
-    tone('sine', 2640, accent ? 0.05 : 0.03, 0.5);
-  } else {
-    tone('sine', accent ? 1320 : 880, accent ? 0.45 : 0.3, 0.09);
-  }
+  return { id, dry: fader(STEM_COUNT, player.mix.split), room: fader(2, player.mix.room) };
 }
 
-/** Half a second of white noise, made once, for the clicks that need it. */
-function noiseBuffer() {
-  if (!player.noise) {
-    const ctx = player.ctx;
-    const length = Math.round(ctx.sampleRate * 0.5);
-    player.noise = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = player.noise.getChannelData(0);
-    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+/** Stop: what's sounding fades out in a moment instead of ringing on. */
+function closeSession(session) {
+  if (session && player.out === 'rust') rustOut.stop(session.id);
+  if (!session?.dry) return;
+  const t = player.ctx.currentTime;
+  for (const fader of [session.dry, session.room]) {
+    fader.gain.setValueAtTime(1, t);
+    fader.gain.linearRampToValueAtTime(0, t + 0.15);
+    setTimeout(() => fader.disconnect(), 400);
   }
-  return player.noise;
-}
-
-/**
- * A chord as it starts, for `seconds`: its pinned voicing, or else its notes from the root, with
- * the Root bass an octave lower; plucked low to high, or held by a pad for the chord's length.
- */
-function chordSound(chord, time, seconds) {
-  const { ui } = state;
-  if (ui.sound === 'off' || !player.ctx) return;
-  const pinned = pinnedVoicing(chord);
-  const pitches = pinned ? pinned.notes.map((n) => n.pitch) : chordNotes(chord).map((t) => lowRoot(chord) + t.semis).sort((a, b) => a - b);
-  const root = ui.bass === 'root';
-  if (root) pitches.unshift(lowRoot(chord) - 12);
-  if (ui.sound === 'pluck') {
-    pitches.forEach((midi, k) => pluck(midi, time + k * STRUM_S, 0.3));
-    return;
-  }
-  const sound = SOUNDS[ui.sound];
-  pitches.forEach((midi, k) => pad(midi, time, time + seconds, sound, sound.level * (root && k === 0 ? 1.3 : 1)));
-}
-
-/**
- * A note of the walking bass at `time`, for most of a beat (`seconds`): a plucked string, its
- * brightness dying away fast and its sound more slowly, then let go before the next note. Three
- * waves under a low-pass filter: the fundamental is low for small speakers, the overtones carry it.
- */
-function bassSound(midi, time, seconds) {
-  const ctx = player.ctx;
-  const freq = 440 * 2 ** ((midi - 69) / 12);
-  const end = time + Math.max(0.12, seconds * 0.88);
-  const stop = end + 0.1;
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.0001, time);
-  gain.gain.exponentialRampToValueAtTime(BASS_LEVEL, time + 0.01);
-  gain.gain.exponentialRampToValueAtTime(BASS_LEVEL * 0.4, end);
-  gain.gain.exponentialRampToValueAtTime(0.0001, end + 0.08);
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.Q.value = 1.1;
-  filter.frequency.setValueAtTime(Math.min(4000, freq * 16), time);
-  filter.frequency.exponentialRampToValueAtTime(Math.max(240, freq * 5), time + 0.22);
-  filter.connect(gain).connect(player.mix.bass);
-  const nodes = [];
-  for (const [type, share] of [['triangle', 1], ['sine', 0.7], ['sawtooth', 0.3]]) {
-    const osc = ctx.createOscillator();
-    const amount = ctx.createGain();
-    osc.type = type;
-    osc.frequency.value = freq;
-    amount.gain.value = share;
-    osc.connect(amount).connect(filter);
-    osc.start(time);
-    osc.stop(stop);
-    nodes.push(osc);
-  }
-  player.voices.push({ gain, nodes, start: time, stop, level: BASS_LEVEL });
-}
-
-/** One note of a pad, from `start` to `end`, then fading over its release. */
-function pad(midi, start, end, sound, level) {
-  const ctx = player.ctx;
-  const freq = 440 * 2 ** ((midi - 69) / 12);
-  const stop = end + sound.release + 0.05;
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.linearRampToValueAtTime(level, start + sound.attack);
-  gain.gain.setValueAtTime(level, Math.max(start + sound.attack, end));
-  gain.gain.exponentialRampToValueAtTime(0.0001, end + sound.release);
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = sound.cutoff;
-  filter.Q.value = sound.q;
-  filter.connect(gain).connect(player.mix.chords);
-  const nodes = [];
-  const lfo = (rate, depth, target) => {
-    const osc = ctx.createOscillator();
-    const amount = ctx.createGain();
-    osc.frequency.value = rate;
-    amount.gain.value = depth;
-    osc.connect(amount).connect(target);
-    osc.start(start);
-    osc.stop(stop);
-    nodes.push(osc);
-  };
-  if (sound.sweep) lfo(sound.sweepRate, sound.sweep, filter.frequency);
-  for (const [type, ratio, detune, share] of sound.oscillators) {
-    const osc = ctx.createOscillator();
-    const amount = ctx.createGain();
-    osc.type = type;
-    osc.frequency.value = freq * ratio;
-    osc.detune.value = detune;
-    amount.gain.value = share;
-    osc.connect(amount).connect(filter);
-    if (sound.vibrato) lfo(sound.vibrato, 4, osc.detune);
-    osc.start(start);
-    osc.stop(stop);
-    nodes.push(osc);
-  }
-  player.voices.push({ gain, nodes, start, stop, level });
-}
-
-/**
- * Stopping, or the progression moving at once: what's sounding fades out in a moment instead of
- * ringing on, and what's scheduled ahead (the next beat's click and bass, the next bar's chord) never
- * starts. A note not started yet still has its gain at 1, before its envelope begins: holding that
- * value, as fading used to, let it out at full loudness.
- */
-function fadeVoices() {
-  const ctx = player.ctx;
-  if (!ctx) return;
-  const t = ctx.currentTime;
-  for (const v of player.voices) {
-    const gain = v.gain.gain;
-    const ahead = v.start > t;
-    if (ahead) {
-      gain.cancelScheduledValues(0);
-      gain.setValueAtTime(0, t);
-    } else {
-      if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(t);
-      else {
-        gain.cancelScheduledValues(t);
-        gain.setValueAtTime(Math.min(gain.value, v.level), t);
-      }
-      gain.linearRampToValueAtTime(0, t + 0.25);
-    }
-    for (const node of v.nodes) {
-      try {
-        // Stopped before it starts, a note never plays.
-        node.stop(ahead ? t : t + 0.3);
-      } catch {
-        // Already stopped.
-      }
-    }
-  }
-  player.voices = [];
-}
-
-/** A plucked string (Karplus–Strong): a burst of noise through a delay as long as one period. */
-function pluck(midi, time, level) {
-  const ctx = player.ctx;
-  let buffer = player.buffers.get(midi);
-  if (!buffer) {
-    const rate = ctx.sampleRate;
-    const period = Math.max(2, Math.round(rate / (440 * 2 ** ((midi - 69) / 12))));
-    const length = Math.round(rate * 2.2);
-    const ring = new Float32Array(period);
-    for (let i = 0; i < period; i++) ring[i] = Math.random() * 2 - 1;
-    const data = new Float32Array(length);
-    for (let i = 0; i < length; i++) {
-      const k = i % period;
-      data[i] = ring[k];
-      ring[k] = 0.4985 * (ring[k] + ring[(k + 1) % period]);
-    }
-    // Fade the last tenth of a second, so it ends without a click.
-    const fade = Math.round(rate * 0.1);
-    for (let i = 0; i < fade; i++) data[length - 1 - i] *= i / fade;
-    buffer = ctx.createBuffer(1, length, rate);
-    buffer.getChannelData(0).set(data);
-    player.buffers.set(midi, buffer);
-  }
-  const source = ctx.createBufferSource();
-  const gain = ctx.createGain();
-  source.buffer = buffer;
-  gain.gain.value = level;
-  source.connect(gain).connect(player.mix.chords);
-  source.start(time);
-  player.voices.push({ gain, nodes: [source], start: time, stop: time + buffer.duration, level });
 }
 
 // Pins
@@ -2243,6 +2217,32 @@ function openSettings() {
   renderSettings();
   $('#settings').hidden = false;
   checkForUpdate();
+  listOutputs();
+}
+
+/**
+ * Settings → Sound, in the app: the outputs Rust finds, the system's default first, the one chosen
+ * kept even while it's unplugged (Play then uses the default).
+ */
+async function listOutputs() {
+  if (!tauri) return;
+  let devices = [];
+  try {
+    devices = await tauri.core.invoke('audio_devices');
+  } catch (e) {
+    console.warn(e);
+  }
+  const select = $('#output');
+  const option = (value, text) => {
+    const o = el('option', null, text);
+    o.value = value;
+    return o;
+  };
+  const options = [option('', 'System default'), ...devices.map((d) => option(d.id, d.default ? `${d.name} (default)` : d.name))];
+  if (state.ui.output && !devices.some((d) => d.id === state.ui.output)) options.push(option(state.ui.output, 'An output not plugged in'));
+  select.replaceChildren(...options);
+  select.value = state.ui.output;
+  $('#sound-settings').hidden = false;
 }
 
 // Updates (update.rs, docs/development.md#updates)
@@ -2723,6 +2723,15 @@ function bindEvents() {
   $('#left-handed').addEventListener('change', (e) => {
     state.ui.leftHanded = e.target.checked;
     render();
+  });
+  // The sound output: Play goes on there, from the start.
+  $('#output').addEventListener('change', (e) => {
+    state.ui.output = e.target.value;
+    scheduleSave();
+    if (player.playing) {
+      stopPlaying();
+      startPlaying();
+    }
   });
   $('#open-strings').addEventListener('change', (e) => {
     state.ui.openStrings = e.target.checked;

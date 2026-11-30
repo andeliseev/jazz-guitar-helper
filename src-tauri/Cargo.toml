@@ -18,6 +18,12 @@ open = "5"
 # Updates from GitHub Releases, set up as in Unified Mail. Its default features add rustls (a
 # second TLS stack next to the OS's) and zip (only for old zipped Windows updates).
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy"] }
+# Sound out (audio.rs): the system's audio API (WASAPI, Core Audio), its thread at real-time priority.
+cpal = { version = "0.18.2", features = ["realtime"] }
+
+# Keeps the app out of Windows' power throttling while it plays (audio.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 
 # Size-focused release build, as in Unified Mail: https://v2.tauri.app/concept/size/
 [profile.release]

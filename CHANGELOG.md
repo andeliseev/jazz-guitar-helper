@@ -4,6 +4,10 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+- The sound is made a moment ahead and played by the app itself, on a sound thread the system puts first, against stutter with the app behind other windows and the computer busy.
+- Settings → Sound chooses where it plays: your audio interface, say, or headphones.
+- While it plays, a new tempo, sound or chord comes in at the next bar, as the sound is made a bar ahead.
+
 ## 0.2.5 (2026-11-28)
 
 - A key clicked on the circle of fifths moves your progression there, each chord keeping its place in the key: Am7 in C becomes Em7 in G. While it plays, it finishes the progression first, with the circle marking where it's going, then moves; Undo takes it back.

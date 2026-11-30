@@ -5,7 +5,8 @@
 - The macOS build: the title bar (window buttons centered on the toolbar's first row, the brand under them, full screen), WKWebView rendering of the SVG boards, and the `.dmg` from the Release workflow. Everything so far was checked on Windows 11 (WebView2) and in Chromium.
 - Updates end to end: no release has been updated from yet. The first real test is 0.1.0 updating to the next version, on Windows and macOS (the relaunch after a Mac update is Unified Mail's, which works there). The Mac app is only ad-hoc signed, while Unified Mail updates itself with its own certificate. If macOS asks anything when this app updates itself, sign it with that certificate the way Unified Mail's workflow does (its `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` secrets, rcodesign, `signingIdentity` in `tauri.release.conf.json`).
 - Windows 10: the window buttons' glyphs fall back to Segoe MDL2 Assets there.
-- The sound with the app in the background. 0.2.4 gave the metronome a worker's clock, a longer look-ahead out of focus and playback-sized buffers; the stutter was heard less, but still. Now WebView2 also runs with Chromium's switches against slowing a minimized or covered window down (`WEBVIEW_ARGS` in `main.rs`, checked on the test app's browser process), and the buffers are 0.1 s. Not yet heard with the app behind other windows for a while. If it still stutters, next: a lighter reverb (the convolver's 3 s tail is worked out on a background thread, which a busy computer can starve) and fewer oscillators per pad note.
+- The sound out on macOS (`audio.rs`, Core Audio through cpal): written for it, but built and run only on Windows so far; the Release workflow's Mac build is its first.
+- The sound with the app in the background. 0.2.4 gave the metronome a worker's clock and a longer look-ahead out of focus, 0.2.5 WebView2's switches against slowing down; the stutter was still heard with the app behind other windows and the computer busy. Now the sound is made a bar ahead (`sound.js`) and played by Rust on a real-time thread (`audio.rs`), checked in the test app (the bars reach the mixer, the clock runs, Stop lets them go) but not yet heard in that situation. Neither could be made to stutter here: loading only the E-cores doesn't touch the web view, which Windows won't let another process pin there, and loading every core of this i9-14900K risks a crash. If it still stutters: the room made at half the rate, or an algorithmic reverb, and a whole time round made at once for short progressions.
 
 ## Gaps in current features
 
@@ -24,6 +25,8 @@
 
 ## New features
 
+- **ASIO:** cpal has an ASIO backend, for audio interfaces' own drivers. It needs Steinberg's ASIO SDK when building (its license, and LLVM in CI for its bindings), and an ASIO driver often takes the interface for itself, so a DAW can't use it meanwhile. For playing back, WASAPI does what's needed; ASIO would matter for playing along through the app with low latency.
+- **The bars made by Rust:** the sounds in Rust too would leave the web view out of the sound altogether, at the cost of writing every sound again (oscillators, filters, the Karplus–Strong string, a reverb).
 - **Extensions in drop voicings:** the usual jazz substitutions, 9 for the root, 13 for the 5th, ♭9/♯9 on dominants, and rootless voicings, each as its own quality with the tone it replaces shown.
 - **Melody on top:** filter voicings by their top note (chord melody), and show the top voice's line through the progression.
 - **More voicing types:** close position on the top strings, Drop 2&3, shell voicings (R 3 7, R 7 3), triads and their inversions on each string set, spread triads.

@@ -15,7 +15,7 @@
 
 - `src/` is plain HTML/CSS/JS (ES modules) served as is. Don't add a framework or build step.
 - `src/theory.js` stays free of the DOM, and every rule it follows has a test in `tests/theory.test.mjs`. Before changing how voicings are built, check them against shapes players know (`x x 0 2 1 1` is a Dm7 drop 2).
-- Rust only creates the window, keeps `settings.json`, opens links in the browser and installs updates. Music theory and drawing belong in the page.
+- Rust only creates the window, keeps `settings.json`, opens links in the browser, installs updates and plays the sound the page makes (`audio.rs`). Music theory, drawing and making the sounds belong in the page.
 - Updates are signed with Unified Mail's key (the same `plugins.updater.pubkey`; the private key and password are this repository's secrets). Never commit a key, and don't go looking for it on disk: the user keeps it.
 - Small binary is a goal, as in Unified Mail: check what a new crate or plugin adds with `npx tauri build --no-bundle` and record it in [docs/development.md](docs/development.md#size-budget).
 - The design follows Unified Mail's (tokens, type scale, outlined buttons, card dialogs, the app's own title bar) with an amber accent; see [docs/ui.md](docs/ui.md). `app-icon.svg` and the sidebar logo in `src/index.html` are the same drawing; change both.

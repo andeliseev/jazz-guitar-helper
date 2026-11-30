@@ -280,6 +280,15 @@
         </div>
       </section>
 
+      <!-- In the app only (listOutputs): where Play's sound goes, from Rust's list of outputs. -->
+      <section id="sound-settings" hidden>
+        <h3>Sound</h3>
+        <label class="setting-row">
+          <span>Output <small class="muted">Where the metronome and the chords play</small></span>
+          <select id="output" aria-label="Sound output"></select>
+        </label>
+      </section>
+
       <!-- The links open in the browser (open_external). -->
       <section id="about">
         <p>Jazz Guitar Helper <span id="app-version"></span> <button id="update" hidden></button></p>
