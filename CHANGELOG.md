@@ -4,6 +4,8 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+## 0.2.7 (2026-11-30)
+
 - The pentatonics and the blues scale are numbered by their degrees, the way their boxes are learned: a minor pentatonic reads R ♭3 4 5 ♭7, no longer R ♭3 11 5 ♭7.
 - The other scales can be numbered that way too, 2, 4 and 6 instead of 9, 11 and 13: in Settings → Fretboard, Scale notes.
 
