@@ -9,6 +9,7 @@ import {
   MAX_SPAN,
   PRESETS,
   QUALITIES,
+  SCALES,
   TUNING,
   chordName,
   chordNotes,
@@ -327,7 +328,9 @@ test('numbers a scale by its degrees, within the octave', () => {
     const c = chord(text);
     return scaleNotes(c, scale ?? chordScale(c)).map((t) => degreeLabel(t.label)).join(' ');
   };
-  // A pentatonic box as it's learned, the 4 that tensions call the 11.
+  // A pentatonic box as it's learned, the 4 that tensions call the 11. The pentatonics and the blues
+  // scale are always numbered this way; the others when Scale notes says so.
+  assert.deepEqual(Object.keys(SCALES).filter((s) => SCALES[s].degrees), ['majorPentatonic', 'minorPentatonic', 'blues']);
   assert.equal(degrees('Am7', 'minorPentatonic'), 'R ♭3 4 5 ♭7');
   assert.equal(degrees('Cmaj7', 'majorPentatonic'), 'R 2 3 5 6');
   assert.equal(degrees('C7', 'blues'), 'R ♭3 4 ♭5 5 ♭7');

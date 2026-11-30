@@ -168,7 +168,8 @@ function defaultUi() {
     // Every note of each chord on the neck, besides its voicings.
     allNotes: false,
     // Each chord's scale on the neck, outlined (the chord's `scale`, or chordScale's default), its
-    // 2nd, 4th and 6th named as tensions (9, 11, 13) or as degrees (2, 4, 6: Settings → Fretboard).
+    // 2nd, 4th and 6th named as tensions (9, 11, 13) or as degrees (2, 4, 6: Settings → Fretboard;
+    // the pentatonics and the blues scale always as degrees).
     scales: false,
     scaleLabels: 'tensions',
     // The progression on a staff above the boards: each chord's voicing or notes, or its scale.
@@ -764,20 +765,22 @@ function svgNode(width, height) {
  * every other place its notes are on the neck, outlined (`extras`). Chord tones draws those places
  * as dots of their own (`notes`), and no voicings. With Scales on, the chord's scale is outlined
  * around them; a spot that's the chord's own keeps its look. With the scale numbered by degrees
- * (Settings), every interval on the board is: the chord's ♭9 is the scale's ♭2 too.
+ * (always a pentatonic or the blues scale, the others when Settings says so), every interval on the
+ * board is: the chord's ♭9 is the scale's ♭2 too.
  */
 function layerOf(row) {
   const { ui } = state;
   const options = { frets: ui.frets, openStrings: ui.openStrings };
-  const degrees = ui.scales && ui.scaleLabels === 'degrees';
+  const scale = ui.scales ? chordScale(row.chord) : null;
+  const degrees = scale && (ui.scaleLabels === 'degrees' || SCALES[scale].degrees);
   const label = (tone) => (ui.labels === 'notes' ? tone.name : degrees ? degreeLabel(tone.label) : tone.label);
   const note = (n) => ({ string: n.string, fret: n.fret, label: label(n.tone), root: n.tone.deg === 1 });
-  const scale = ui.scales ? scaleOnNeck(row.chord, chordScale(row.chord), options).map(note) : [];
-  if (ui.mode === 'tones') return { cls: row.cls, voicings: [], notes: notesOnNeck(row.chord, options).map(note), extras: scale };
+  const outline = scale ? scaleOnNeck(row.chord, scale, options).map(note) : [];
+  if (ui.mode === 'tones') return { cls: row.cls, voicings: [], notes: notesOnNeck(row.chord, options).map(note), extras: outline };
   return {
     cls: row.cls,
     voicings: row.voicings.map((v) => ({ id: v.key, notes: v.notes.map(note) })),
-    extras: [...(ui.allNotes ? notesOnNeck(row.chord, options).map(note) : []), ...scale],
+    extras: [...(ui.allNotes ? notesOnNeck(row.chord, options).map(note) : []), ...outline],
   };
 }
 

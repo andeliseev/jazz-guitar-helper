@@ -85,7 +85,9 @@ export function lengthName(beats) {
 }
 
 // Scales to improvise over a chord, as [interval number, semitones] from its root. Modes have their
-// proper names; the others are written lower case after the root: "G altered".
+// proper names; the others are written lower case after the root: "G altered". Those with `degrees`
+// are numbered by their degrees whatever Scale notes says, as players learn the pentatonics and the
+// blues scale: R ♭3 4 5 ♭7 (degreeLabel), never R ♭3 11 5 ♭7.
 export const SCALES = {
   ionian: { name: 'Ionian', steps: [[1, 0], [2, 2], [3, 4], [4, 5], [5, 7], [6, 9], [7, 11]] },
   dorian: { name: 'Dorian', steps: [[1, 0], [2, 2], [3, 3], [4, 5], [5, 7], [6, 9], [7, 10]] },
@@ -105,9 +107,9 @@ export const SCALES = {
   halfWhole: { name: 'half-whole diminished', steps: [[1, 0], [2, 1], [2, 3], [3, 4], [4, 6], [5, 7], [6, 9], [7, 10]] },
   wholeHalf: { name: 'whole-half diminished', steps: [[1, 0], [2, 2], [3, 3], [4, 5], [5, 6], [6, 8], [7, 9], [7, 11]] },
   wholeTone: { name: 'whole tone', steps: [[1, 0], [2, 2], [3, 4], [4, 6], [5, 8], [7, 10]] },
-  majorPentatonic: { name: 'major pentatonic', steps: [[1, 0], [2, 2], [3, 4], [5, 7], [6, 9]] },
-  minorPentatonic: { name: 'minor pentatonic', steps: [[1, 0], [3, 3], [4, 5], [5, 7], [7, 10]] },
-  blues: { name: 'blues', steps: [[1, 0], [3, 3], [4, 5], [5, 6], [5, 7], [7, 10]] },
+  majorPentatonic: { name: 'major pentatonic', steps: [[1, 0], [2, 2], [3, 4], [5, 7], [6, 9]], degrees: true },
+  minorPentatonic: { name: 'minor pentatonic', steps: [[1, 0], [3, 3], [4, 5], [5, 7], [7, 10]], degrees: true },
+  blues: { name: 'blues', steps: [[1, 0], [3, 3], [4, 5], [5, 6], [5, 7], [7, 10]], degrees: true },
 };
 
 // The scales offered for each quality, the usual first.

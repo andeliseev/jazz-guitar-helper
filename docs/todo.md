@@ -21,7 +21,6 @@
 - The window's size and position aren't remembered between launches.
 - Bars are 4/4 only, and a chord lasts half a bar to four bars: no waltzes, no chord of one beat, no count-in other than a bar. Typing a chart's bar lines (`| Dm7 G7 | Cmaj7 | % |`) could set the lengths.
 - Scales: one per chord. One scale for the whole progression (its key) would suit modal tunes and blues. Overlay with Scales on is busy with three or more chords.
-- Scale notes is one choice for every scale. With tensions, the pentatonics and the blues scale read as players don't write them (R ♭3 11 ♭5 5 ♭7); they could take degrees whatever the choice, as modes take tensions.
 - The staff can't be clicked (to show a chord's board, say), and notes far above it pile up ledger lines where music would use 8va.
 
 ## New features
