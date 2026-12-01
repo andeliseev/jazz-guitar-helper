@@ -4,6 +4,8 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+## 0.2.8 (2026-12-01)
+
 - Changing something while it plays, the bass or a chord's scale, say, no longer makes the chord that's sounding jump louder before it fades, or the screen fall a second behind the sound.
 - A new sound, bass, click or tempo comes in cleanly at a bar line, the next one or the one after, instead of with its first beat missing and its reverb cutting in late. A chord's scale changes nothing in the sound.
 
