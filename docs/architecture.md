@@ -70,7 +70,7 @@ All return `Result<_, String>` or a value. The error strings are shown to the us
 | `audio_open` | `device` | Opens the output stream on that device (an id, or null for the system's default; a device that's gone gives the default), again only for another device. Its clock: `{ frames, rate, latency, held }` |
 | `audio_clock` | | The clock again: frames played since it opened, at `rate` a second, the output latency in seconds, and the parts of bars held |
 | `audio_play` | the samples as the body; headers `x-session`, `x-bar`, `x-start` (a frame), `x-room` (1 or 0) | Plays part of a bar from that frame: dry, three channels (chords, bass, click), or its room, two; f32, little-endian, interleaved |
-| `audio_drop` | `session`, `bar` | Drops a bar's parts that haven't started (planned again) |
+| `audio_drop` | `session`, `bar` | Drops a bar's parts that haven't started (planned again), and any that come after |
 | `audio_stop` | `session` | Fades a Play's bars out in 0.15 s and drops them |
 | `audio_mix` | `gains` | The chords', the bass's, the click's and the room's volume, 0 to 1, at once |
 

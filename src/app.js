@@ -997,7 +997,8 @@ function renderStaff() {
 
 // How far ahead the bars are planned and made, in seconds: more while the window is behind others,
 // where the page gets less of the computer. A bar starting sooner than SETTLED_S isn't made again
-// when something changes; the one after it is.
+// when something changes; the one after it is (with a new sound, the first that can be made again
+// in time: replan).
 const PLAN_AHEAD_S = 2.5;
 const AWAY_PLAN_AHEAD_S = 4;
 const SETTLED_S = 0.06;
@@ -1016,9 +1017,11 @@ const AROUND_STEP = 5;
 // audio, its stems' volumes into a compressor (makeMix). `clock`: the worker that wakes the planner
 // (clock.js), null where there's none. `starting`: Play waiting for the sound out to open.
 // Each time round is a pass: `pass` is the one on screen (-1 during the count-in), `cursor` where
-// planning goes on ({ pass, beat, time }), `bars` the bars planned and made, `rendering` the one
-// being made, `lines` the walking bass's line for each pass, `seed` making each Play's lines
-// different, `session` this Play's fader.
+// planning goes on ({ pass, beat, time }), `bars` the bars planned and made, `settled` the time
+// before which they're never made again (replan), `rendering` the part being made ({ bar, until }
+// when it should be done), `cost` how long making a bar dry and its room take, in seconds (the
+// longest lately, older ones counting less), `lines` the walking bass's line for each pass, `seed`
+// making each Play's lines different, `session` this Play's fader.
 // Around the circle, `shift` is how far up the progression has moved from its own key, `home` what
 // it was before (the chords, pins and key) and `moved` how it was left after the last move, to
 // tell whether it was changed since; `passes` counts the times round since it last settled.
@@ -1031,13 +1034,17 @@ const player = {
   starting: false,
   playing: false,
   barIds: 0,
-  sessions: 0,
+  // Plays are numbered on from a number drawn as the page loads: Rust keeps the bars it was told to
+  // drop by Play and bar, and outlives the page, which may be loaded again.
+  sessions: Math.floor(Math.random() * 2 ** 30),
   timer: 0,
   shown: null,
   pass: 0,
   cursor: null,
   bars: [],
+  settled: 0,
   rendering: null,
+  cost: { dry: 0.2, room: 0.4 },
   lines: new Map(),
   seed: 1,
   session: null,
@@ -1066,27 +1073,44 @@ function latency() {
  * The app's own sound out (audio.rs): a stream on the output chosen in Settings, on a real-time
  * thread of the app's, which the web view's slowdowns in the background don't reach. The bars made
  * here go to it with the frame they start at, the volumes as they change. Its clock is read now and
- * then (`frames` played at `rate`, as `base`) and counted on from `at` in between.
+ * then (`frames` played at `rate`, as `base`) and counted on in between from `at`, when it was asked
+ * for: Rust reads it after that, so this clock is never behind Rust's, only a moment ahead, however
+ * long the answer takes to come back (the page busy drawing, say). Behind, a bar that has started
+ * would look as if it hadn't, and be made again and played over itself (replan).
  */
 const rustOut = {
   rate: 0,
   base: 0,
   at: 0,
   delay: 0,
+  reading: null,
+  /** Opens the stream (again only on another output) and reads its clock, afresh. */
   async open() {
-    this.sync(await tauri.core.invoke('audio_open', { device: state.ui.output || null }));
+    await tauri.core.invoke('audio_open', { device: state.ui.output || null });
+    await this.reading?.catch(() => {});
+    await this.read();
   },
-  sync(clock) {
-    this.rate = clock.rate;
-    this.base = clock.frames / clock.rate;
-    this.at = performance.now();
-    this.delay = clock.latency;
+  /** Reads its clock; until the answer comes, the last reading counts on. */
+  read() {
+    if (!this.reading) {
+      const asked = performance.now();
+      this.reading = tauri.core
+        .invoke('audio_clock')
+        .then((clock) => {
+          this.rate = clock.rate;
+          this.base = clock.frames / clock.rate;
+          this.at = asked;
+          this.delay = clock.latency;
+        })
+        .finally(() => {
+          this.reading = null;
+        });
+    }
+    return this.reading;
   },
   /** Reads its clock again, a second after the last time, so this one doesn't drift from it. */
   resync() {
-    if (performance.now() - this.at < 1000) return;
-    this.at = performance.now();
-    tauri.core.invoke('audio_clock').then((c) => this.sync(c), () => {});
+    if (performance.now() - this.at >= 1000) this.read().catch(() => {});
   },
   now() {
     return this.base + (performance.now() - this.at) / 1000;
@@ -1183,6 +1207,7 @@ async function startPlaying() {
   // A bar of clicks first, the count-in, its beats -4 to -1; or the first time round at once.
   player.pass = ui.countIn ? -1 : 0;
   player.cursor = { pass: player.pass, beat: ui.countIn ? -4 : 0, time: clock() + START_S };
+  player.settled = 0;
   if (!ui.countIn) startPass();
   renderPlayer();
   if (ui.follow) renderBoards();
@@ -1265,22 +1290,37 @@ function schedule() {
 /**
  * What changed since bars were planned (the tempo, a sound, a chord, a key clicked): the first bar
  * planned from something else, and every bar after it, is dropped, and planning starts again there.
- * The bar playing, or about to, plays on as it was.
+ * The bar playing, or about to, plays on as it was: a bar that once started sooner than SETTLED_S
+ * is settled for good (`settled` only moves on), even if the clock should read earlier later.
+ * What's played (a chord, a voicing, a key) changes from the next bar, even one made a moment late;
+ * how it sounds (the tempo, the sound, the bass, the click), from the first bar that can be made
+ * again in time, with its room, after the part being made: one dropped sooner would come in late,
+ * its first beat missing and its room cutting in, where it could have played as it was.
  */
 function replan(now) {
+  player.settled = Math.max(player.settled, now + SETTLED_S);
+  const busy = player.rendering ? Math.max(0, player.rendering.until - performance.now()) / 1000 : 0;
+  const ready = player.settled + busy + player.cost.dry + player.cost.room;
   const sigs = new Map();
   const sig = (pass) => {
     if (!sigs.has(pass)) sigs.set(pass, pass < 0 ? countInSig() : passPlan(pass).sig);
     return sigs.get(pass);
   };
-  const at = player.bars.findIndex((bar) => bar.time > now + SETTLED_S && bar.sig !== sig(bar.pass));
+  const at = player.bars.findIndex((bar) => {
+    if (bar.time <= player.settled) return false;
+    const { notes, sound } = sig(bar.pass);
+    return bar.sig.notes !== notes || (bar.sig.sound !== sound && bar.time > ready);
+  });
   if (at < 0) return;
   const first = player.bars[at];
   player.cursor = { pass: first.pass, beat: first.beat, time: first.time };
   for (const bar of player.bars.splice(at)) dropBar(bar);
 }
 
-/** A bar let go: its timers cleared, its sound stopped (before it starts, it never plays). */
+/**
+ * A bar let go: its timers cleared, its sound stopped (before it starts, it never plays; a part of
+ * it still on its way to Rust is dropped as it comes).
+ */
 function dropBar(bar) {
   bar.dropped = true;
   for (const timer of bar.timers) clearTimeout(timer);
@@ -1294,7 +1334,7 @@ function dropBar(bar) {
   }
 }
 
-const countInSig = () => JSON.stringify([state.ui.bpm, state.ui.click]);
+const countInSig = () => ({ notes: '', sound: JSON.stringify([state.ui.bpm, state.ui.click]) });
 
 /**
  * What the next time round will have, without moving there (startPass does, as it comes): the
@@ -1320,7 +1360,9 @@ function nextPass() {
  * What time round `pass` plays: the progression as it is, for the one on screen, or as it will be,
  * for the next (nextPass). Its chords and pins, where each chord starts (`spans`), its length in
  * beats, the chord that comes after its last (for the walking bass to lead into), and `sig`, all
- * that its bars are made from.
+ * that its bars are made from: the notes, and how they sound. Not the chords' scales: a scale
+ * chosen is only seen, so changing one makes nothing again. (The walking bass walks through it from
+ * its next line, as lineFor keeps a line made.)
  */
 function passPlan(pass) {
   const { ui } = state;
@@ -1333,13 +1375,15 @@ function passPlan(pass) {
   const after = now ? next.chords[0] : again ? transposeChords([next.chords[0]], AROUND_STEP)[0] : next.chords[0];
   const spans = timeline(chords);
   const total = spans.reduce((sum, s) => sum + s.beats, 0);
-  const sig = JSON.stringify([
-    [ui.bpm, ui.sound, ui.bass, ui.click, ui.groove, ui.swing],
-    [ui.mode, ui.drop, ui.sets, ui.inversions, ui.frets, ui.openStrings],
-    chords,
-    pins,
-    after && [after.root, after.quality],
-  ]);
+  const sig = {
+    notes: JSON.stringify([
+      [ui.mode, ui.drop, ui.sets, ui.inversions, ui.frets, ui.openStrings],
+      chords.map(({ scale, ...chord }) => chord),
+      pins,
+      after && [after.root, after.quality],
+    ]),
+    sound: JSON.stringify([ui.bpm, ui.sound, ui.bass, ui.click, ui.groove, ui.swing]),
+  };
   return { chords, pins, spans, total, after, sig };
 }
 
@@ -1463,21 +1507,25 @@ function planBar({ pass, beat, time }) {
 }
 
 /**
- * The bars planned, made one at a time ahead of their time: every bar dry first (renderBar), then
- * their rooms (renderRoom), each played as soon as it's ready.
+ * The bars planned, made one at a time ahead of their time, each part played as soon as it's ready:
+ * a bar dry (renderBar), then its room (renderRoom), the costliest, unless the next bar's notes
+ * would then be late (nextPart). So a note never waits for a room, and the bar made again after a
+ * change gets its room soon after its notes, not after every bar's notes.
  */
 async function renderBars() {
   if (player.rendering || !player.out) return;
-  const live = (b) => !b.dropped && !b.failed;
-  const dry = player.bars.find((b) => live(b) && !b.dry);
-  const bar = dry || player.bars.find((b) => live(b) && b.room && !b.wet);
-  if (!bar) return;
+  const part = nextPart();
+  if (!part) return;
+  const { bar, dry } = part;
   const { session } = player;
-  player.rendering = bar;
+  const started = performance.now();
+  player.rendering = { bar, until: started + player.cost[dry ? 'dry' : 'room'] * 1000 };
   try {
     const rate = player.out === 'rust' ? rustOut.rate : player.ctx.sampleRate;
     if (dry) bar.dry = await renderBar(rate, bar.seconds, bar.events);
     else bar.wet = await renderRoom(bar.dry);
+    const kind = dry ? 'dry' : 'room';
+    player.cost[kind] = Math.max((performance.now() - started) / 1000, player.cost[kind] * 0.9);
   } catch (e) {
     console.warn(e);
     bar.failed = true;
@@ -1492,6 +1540,18 @@ async function renderBars() {
     else bar.roomSource = playBuffer(bar, bar.wet, session.room);
   }
   renderBars();
+}
+
+/**
+ * The next part to make: the first room not made yet, when the first bar not made dry can wait for
+ * it (making them takes `player.cost`); or else that bar, dry.
+ */
+function nextPart() {
+  const live = (b) => !b.dropped && !b.failed;
+  const dry = player.bars.find((b) => live(b) && !b.dry);
+  const room = player.bars.find((b) => live(b) && b.room && b.dry && !b.wet);
+  if (room && (!dry || dry.time - clock() > player.cost.room + player.cost.dry + SETTLED_S)) return { bar: room, dry: false };
+  return dry ? { bar: dry, dry: true } : null;
 }
 
 /**

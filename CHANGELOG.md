@@ -4,6 +4,9 @@ What changed in each version of Jazz Guitar Helper. The newest is at the top; ea
 
 ## Unreleased
 
+- Changing something while it plays, the bass or a chord's scale, say, no longer makes the chord that's sounding jump louder before it fades, or the screen fall a second behind the sound.
+- A new sound, bass, click or tempo comes in cleanly at a bar line, the next one or the one after, instead of with its first beat missing and its reverb cutting in late. A chord's scale changes nothing in the sound.
+
 ## 0.2.7 (2026-11-30)
 
 - The pentatonics and the blues scale are numbered by their degrees, the way their boxes are learned: a minor pentatonic reads R ♭3 4 5 ♭7, no longer R ♭3 11 5 ♭7.

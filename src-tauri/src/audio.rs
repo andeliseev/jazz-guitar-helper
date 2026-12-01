@@ -7,6 +7,7 @@
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -15,6 +16,8 @@ use std::thread;
 const DRY_CHANNELS: usize = 3;
 /// Stop fades a Play's bars out over this long, in seconds.
 const FADE_S: f32 = 0.15;
+/// How many bars dropped are kept in mind, for parts of them still on their way.
+const DROPS_KEPT: usize = 64;
 
 /// An output device as Settings lists it: its id (kept in the page's state) and name.
 #[derive(Clone, Debug, Serialize)]
@@ -60,7 +63,7 @@ impl Clip {
 
 enum Command {
     Play(Clip),
-    /// A bar planned again: its clips that haven't started go.
+    /// A bar planned again: its clips that haven't started go, and any that come after.
     Drop { session: u32, bar: u32 },
     /// Stop: a Play's clips fade out, then go.
     Stop { session: u32 },
@@ -286,6 +289,9 @@ struct Mixer {
     clips: Vec<Clip>,
     /// Sessions fading out: (session, frames left).
     fading: Vec<(u32, u64)>,
+    /// The bars dropped last, (session, bar). The commands run side by side, so a Drop can overtake
+    /// a part of its bar on the way, a big one; it's dropped as it comes.
+    dropped: VecDeque<(u32, u32)>,
     frame: u64,
     left: Vec<f32>,
     right: Vec<f32>,
@@ -300,6 +306,7 @@ impl Mixer {
             rate,
             clips: Vec::new(),
             fading: Vec::new(),
+            dropped: VecDeque::with_capacity(DROPS_KEPT),
             frame: 0,
             left: Vec::new(),
             right: Vec::new(),
@@ -318,14 +325,19 @@ impl Mixer {
         while let Ok(command) = self.commands.try_recv() {
             match command {
                 Command::Play(clip) => {
-                    // Too late to play any of it: dropped.
-                    if clip.start + clip.frames() > self.frame {
+                    // Its bar dropped already, or too late to play any of it: dropped.
+                    let gone = self.dropped.contains(&(clip.session, clip.bar));
+                    if !gone && clip.start + clip.frames() > self.frame {
                         self.clips.push(clip);
                     }
                 }
                 Command::Drop { session, bar } => {
                     let now = self.frame;
                     self.clips.retain(|c| !(c.session == session && c.bar == bar && c.start > now));
+                    if self.dropped.len() == DROPS_KEPT {
+                        self.dropped.pop_front();
+                    }
+                    self.dropped.push_back((session, bar));
                 }
                 Command::Stop { session } => {
                     if !self.fading.iter().any(|(s, _)| *s == session) {
@@ -588,5 +600,29 @@ mod tests {
         m.mix(100);
         assert_eq!(m.left[60], 0.0);
         assert!(m.clips.is_empty());
+    }
+
+    #[test]
+    fn drops_what_comes_after_its_drop() {
+        let (send, mut m) = mixer();
+        let dry = |session, bar| Command::Play(Clip { session, bar, start: 100, room: false, data: [1.0, 0.0, 0.0].repeat(10) });
+        // Bar 1's Drop overtook it on the way: it's dropped as it comes, its room too. Bar 2 plays,
+        // and so does another Play's bar 1.
+        send.send(Command::Drop { session: 7, bar: 1 }).unwrap();
+        send.send(dry(7, 1)).unwrap();
+        send.send(Command::Play(Clip { session: 7, bar: 1, start: 100, room: true, data: [1.0, 1.0].repeat(10) })).unwrap();
+        send.send(dry(7, 2)).unwrap();
+        send.send(dry(8, 1)).unwrap();
+        m.take_commands();
+        assert_eq!(m.clips.iter().map(|c| (c.session, c.bar)).collect::<Vec<_>>(), [(7, 2), (8, 1)]);
+        // Only the last DROPS_KEPT drops are kept in mind.
+        for bar in 10..10 + DROPS_KEPT as u32 {
+            send.send(Command::Drop { session: 7, bar }).unwrap();
+        }
+        send.send(dry(7, 1)).unwrap();
+        send.send(dry(7, 10)).unwrap();
+        m.take_commands();
+        assert_eq!(m.dropped.len(), DROPS_KEPT);
+        assert_eq!(m.clips.iter().map(|c| (c.session, c.bar)).collect::<Vec<_>>(), [(7, 2), (8, 1), (7, 1)]);
     }
 }

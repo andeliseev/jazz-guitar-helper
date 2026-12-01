@@ -19,6 +19,7 @@
 - Chord tones: no way yet to show only some of the tones (the 3rds and 7ths, say, the guide tones), or to point at a note and see what it is.
 - Dots aren't reachable from the keyboard; pinning needs a mouse.
 - The window's size and position aren't remembered between launches.
+- Without the count-in, the first bar's room comes a moment late (the bar starts a quarter of a second after Play, time enough for its notes, not its reverb), so its reverb cuts in. A part that comes late could fade in instead (`audio.rs`, and `playBuffer` in a browser).
 - Bars are 4/4 only, and a chord lasts half a bar to four bars: no waltzes, no chord of one beat, no count-in other than a bar. Typing a chart's bar lines (`| Dm7 G7 | Cmaj7 | % |`) could set the lengths.
 - Scales: one per chord. One scale for the whole progression (its key) would suit modal tunes and blues. Overlay with Scales on is busy with three or more chords.
 - The staff can't be clicked (to show a chord's board, say), and notes far above it pile up ledger lines where music would use 8va.
